@@ -24,6 +24,7 @@ import { DataHarborMcpServer } from './core/mcp-server'
 import { TempWriteWindowManager } from './core/v3-enhancements'
 import { ProToolsService } from './core/pro-tools-service'
 import { V4LabService } from './core/v4-lab-service'
+import { V5FrontierService } from './core/v5-frontier-service'
 import { registerIpcHandlers } from './ipc'
 
 let mainWindow: BrowserWindow | null = null
@@ -130,6 +131,7 @@ app.whenReady().then(() => {
   mcpServer = new DataHarborMcpServer(connections, executor, store)
   const proTools = new ProToolsService(connections, store)
   const v4Lab = new V4LabService(connections)
+  const v5Frontier = new V5FrontierService(connections)
 
   registerIpcHandlers({
     store,
@@ -151,6 +153,7 @@ app.whenReady().then(() => {
     tempWriteWindows,
     proTools,
     v4Lab,
+    v5Frontier,
     portableMode,
     getWindow: () => mainWindow
   })

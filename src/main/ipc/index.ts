@@ -61,6 +61,7 @@ import type { CloudNativeService } from '../core/cloud-native-service'
 import type { DataHarborMcpServer } from '../core/mcp-server'
 import type { ProToolsService } from '../core/pro-tools-service'
 import type { V4LabService } from '../core/v4-lab-service'
+import type { V5FrontierService } from '../core/v5-frontier-service'
 import {
   buildOfflineHtmlSnapshot,
   buildRedisNamespaceTree,
@@ -101,6 +102,7 @@ export interface AppContext {
   tempWriteWindows: TempWriteWindowManager
   proTools: ProToolsService
   v4Lab: V4LabService
+  v5Frontier: V5FrontierService
   portableMode: boolean
   getWindow: () => BrowserWindow | null
 }
@@ -1209,4 +1211,71 @@ export function registerIpcHandlers(ctx: AppContext): void {
     if (res.canceled || !res.filePaths[0]) return null
     return ctx.v4Lab.exportDdlTree(connectionId, database, res.filePaths[0])
   })
+
+  // ---- v5 Frontier Suite (N001-N100) ----
+  ipcMain.handle(IPC_CHANNELS.V5_VECTOR_SEARCH, (_e, records, query, metric, topK) =>
+    ctx.v5Frontier.vectorSearch(records, query, metric, topK)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_TUNE_VECTOR_INDEX, (_e, params) =>
+    ctx.v5Frontier.tuneVectorIndex(params)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_PROJECT_VECTORS_2D, (_e, records) =>
+    ctx.v5Frontier.projectVectors2d(records)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_CHUNK_DOCUMENT, (_e, text, strategy, chunkSize, overlap) =>
+    ctx.v5Frontier.chunkDocument(text, strategy, chunkSize, overlap)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_HYBRID_RRF, (_e, bm25Ids, vectorIds, k) =>
+    ctx.v5Frontier.hybridSearchRrf(bm25Ids, vectorIds, k)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_QUANTIZE_SIM, (_e, vectors, mode) =>
+    ctx.v5Frontier.simulateQuantization(vectors, mode)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_DEBEZIUM_CFG, (_e, params) =>
+    ctx.v5Frontier.generateDebeziumConfig(params)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_STREAM_WINDOWS, (_e, events, windowType, sizeSec) =>
+    ctx.v5Frontier.simulateStreamWindows(events, windowType, sizeSec)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_SCHEMA_COMPAT, (_e, oldFields, newFields, mode) =>
+    ctx.v5Frontier.checkSchemaCompatibility(oldFields, newFields, mode)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_STREAM_IDEMPOTENCY, (_e, events) =>
+    ctx.v5Frontier.detectStreamIdempotency(events)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_INSPECT_COLUMNAR, (_e, filePath: string) =>
+    ctx.v5Frontier.inspectColumnarFile(filePath)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_PARSE_ICEBERG, (_e, jsonStr: string) =>
+    ctx.v5Frontier.parseIcebergMetadata(jsonStr)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_LAKEHOUSE_OPS, (_e, req) =>
+    ctx.v5Frontier.simulateLakehouseOps(req)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_CSFLE_TRANSFORM, (_e, value: string, keySeed: string, mode: 'encrypt' | 'decrypt') =>
+    ctx.v5Frontier.csfleTransform(value, keySeed, mode)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_BLIND_INDEX, (_e, value: string, hmacSecret: string, table?: string, col?: string) =>
+    ctx.v5Frontier.generateBlindIndex(value, hmacSecret, table, col)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_DIFF_PRIVACY, (_e, trueValue: number, sensitivity: number, epsilon: number, mechanism?: 'laplace' | 'gaussian') =>
+    ctx.v5Frontier.simulateDifferentialPrivacy(trueValue, sensitivity, epsilon, mechanism)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_K_ANONYMITY, (_e, rows, quasiIdentifiers, sensitiveCol) =>
+    ctx.v5Frontier.auditKAnonymity(rows, quasiIdentifiers, sensitiveCol)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_MERKLE_TREE, (_e, rows) => ctx.v5Frontier.buildMerkleTree(rows))
+  ipcMain.handle(IPC_CHANNELS.V5_LEDGER_VERIFY, (_e, entries) => ctx.v5Frontier.verifyLedgerChain(entries))
+  ipcMain.handle(IPC_CHANNELS.V5_WATERMARK_ROWS, (_e, values: number[], recipientId: string) =>
+    ctx.v5Frontier.watermarkNumericRows(values, recipientId)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_HOMOMORPHIC_SUM, (_e, values: number[]) =>
+    ctx.v5Frontier.homomorphicSumDemo(values)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_CREATE_DB_BRANCH, (_e, connectionId: string, branchName: string) =>
+    ctx.v5Frontier.createDbBranch(connectionId, branchName)
+  )
+  ipcMain.handle(IPC_CHANNELS.V5_LIST_DB_BRANCHES, (_e, connectionId: string) =>
+    ctx.v5Frontier.listDbBranches(connectionId)
+  )
 }

@@ -83,6 +83,7 @@ export const TopBar: React.FC = () => {
     openProTab,
     openQueryBuilderTab,
     openLabTab,
+    openFrontierTab,
     openDesignerTab,
     openExportModal,
     setModal,
@@ -308,6 +309,16 @@ export const TopBar: React.FC = () => {
                   <div>
                     <div className="font-medium">SQL Lab (v4)</div>
                     <div className="text-[10px] dh-subtle">Unit Tests, Sharding, Broadcast</div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => runTool(() => openFrontierTab())}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-blue-500/15 text-left cursor-pointer border border-blue-500/30 mt-1"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                  <div>
+                    <div className="font-medium text-cyan-400">v5 Frontier Studio (N001–N100)</div>
+                    <div className="text-[10px] dh-subtle">Vector, CDC, Lakehouse, Graph, FinOps</div>
                   </div>
                 </button>
               </div>

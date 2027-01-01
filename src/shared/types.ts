@@ -334,6 +334,7 @@ export type TabType =
   | 'pro'
   | 'qbuilder'
   | 'lab'
+  | 'frontier'
 
 export interface TabRecord {
   id: string
@@ -1728,6 +1729,31 @@ export interface DataHarborApi {
     broadcastQuery: (connectionIds: string[], sql: string) => Promise<BroadcastQueryItem[]>
     mergeSqliteFiles: (fileA: string, fileB: string, outFile: string) => Promise<{ tablesMerged: number; rowsMerged: number }>
     exportDdlTree: (connectionId: string, database: string) => Promise<{ dirPath: string; filesWritten: number } | null>
+  }
+  v5: {
+    vectorSearch: (records: { id: string; label?: string; text?: string; vector: number[] }[], query: number[], metric: 'cosine' | 'l2' | 'ip', topK: number) => Promise<{ id: string; label?: string; text?: string; score: number }[]>
+    tuneVectorIndex: (params: { indexType: 'hnsw' | 'ivfflat'; dimensions: number; vectorCount: number; m?: number; efConstruction?: number; efSearch?: number; nlist?: number; nprobe?: number }) => Promise<{ estimatedRamMb: number; estimatedRecallPct: number; estimatedLatencyMs: number; ddlPgVector: string }>
+    projectVectors2d: (records: { id: string; label?: string; vector: number[] }[]) => Promise<{ id: string; label?: string; x: number; y: number }[]>
+    chunkDocument: (text: string, strategy: 'fixed' | 'recursive' | 'markdown' | 'semantic', chunkSize?: number, overlap?: number) => Promise<{ index: number; text: string; approxTokens: number }[]>
+    hybridSearchRrf: (bm25Ids: string[], vectorIds: string[], k?: number) => Promise<{ id: string; rrfScore: number; bm25Rank: number | null; vectorRank: number | null }[]>
+    simulateQuantization: (vectors: number[][], mode: 'fp16' | 'sq8' | 'binary') => Promise<{ compressionRatio: number; avgCosinePreserved: number; ramSavedPct: number }>
+    generateDebeziumConfig: (params: { dbType: 'mysql' | 'postgres' | 'mongodb'; name: string; host: string; port: number; database: string; tables: string[]; topicPrefix: string }) => Promise<string>
+    simulateStreamWindows: (events: { ts: number; key: string; value: number }[], windowType: 'tumbling' | 'sliding' | 'session', sizeSec?: number) => Promise<{ windowStart: number; windowEnd: number; key: string; count: number; sum: number }[]>
+    checkSchemaCompatibility: (oldFields: { name: string; type: string; required?: boolean }[], newFields: { name: string; type: string; required?: boolean }[], mode: 'BACKWARD' | 'FORWARD' | 'FULL') => Promise<{ compatible: boolean; issues: string[] }>
+    detectStreamIdempotency: (events: { id: string; seq: number }[]) => Promise<{ duplicateIds: string[]; outOfOrderSeqs: number[]; dedupTableDdl: string }>
+    inspectColumnarFile: (filePath: string) => Promise<{ fileName: string; format: string; sizeBytes: number; magicHeader: string; footerLengthBytes?: number; summary: string }>
+    parseIcebergMetadata: (jsonStr: string) => Promise<{ formatVersion: number; tableUuid: string; currentSnapshotId: string | null; snapshots: { id: string; timestampMs: number; parentId?: string; operation?: string }[]; partitionSpecs: { specId: number; fields: string[] }[] }>
+    simulateLakehouseOps: (req: { fileSizesMb: number[]; targetSizeMb: number; rowGroups?: { id: number; min: number; max: number }[]; filterVal?: number; storageFiles?: string[]; manifestFiles?: string[] }) => Promise<{ smallFilesCount: number; smallFilesPct: number; compactedFileCount: number; estimatedSpeedup: number; pushdownSkippedGroups: number; pushdownSkipRatePct: number; orphanFiles: string[] }>
+    csfleTransform: (value: string, keySeed: string, mode: 'encrypt' | 'decrypt') => Promise<string>
+    generateBlindIndex: (value: string, hmacSecret: string, table?: string, col?: string) => Promise<{ blindIndexHex: string; lookupSql: string }>
+    simulateDifferentialPrivacy: (trueValue: number, sensitivity: number, epsilon: number, mechanism?: 'laplace' | 'gaussian') => Promise<{ noisyValue: number; noiseDelta: number; scale: number }>
+    auditKAnonymity: (rows: Record<string, SqlValue>[], quasiIdentifiers: string[], sensitiveCol?: string) => Promise<{ minK: number; minL: number; riskyGroups: { key: string; k: number; l: number }[] }>
+    buildMerkleTree: (rows: Record<string, SqlValue>[]) => Promise<{ root: string; leafCount: number; firstLeafHash: string; firstLeafProof: string[] }>
+    verifyLedgerChain: (entries: { id: string; payload: string; prevHash: string; rowHash: string }[]) => Promise<{ valid: boolean; tamperedIds: string[] }>
+    watermarkNumericRows: (values: number[], recipientId: string) => Promise<{ watermarked: number[]; fingerprintHex: string }>
+    homomorphicSumDemo: (values: number[]) => Promise<{ plainSum: number; ciphertexts: string[]; encryptedProductMod: string; decryptedSum: number }>
+    createDbBranch: (connectionId: string, branchName: string) => Promise<{ branchName: string; branchPath: string }>
+    listDbBranches: (connectionId: string) => Promise<{ name: string; path: string; sizeBytes: number; mtimeMs: number }[]>
   }
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => () => void
   onScriptProgress?: (callback: (ev: ScriptProgressEvent) => void) => () => void

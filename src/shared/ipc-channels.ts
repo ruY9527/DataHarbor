@@ -243,7 +243,32 @@ export const IPC_CHANNELS = {
   V4_CHECK_PG_XID: 'v4:checkPgXid',
   V4_BROADCAST_QUERY: 'v4:broadcastQuery',
   V4_MERGE_SQLITE_FILES: 'v4:mergeSqliteFiles',
-  V4_EXPORT_DDL_TREE: 'v4:exportDdlTree'
+  V4_EXPORT_DDL_TREE: 'v4:exportDdlTree',
+
+  // v5 Frontier Suite (N001-N100)
+  V5_VECTOR_SEARCH: 'v5:vectorSearch',
+  V5_TUNE_VECTOR_INDEX: 'v5:tuneVectorIndex',
+  V5_PROJECT_VECTORS_2D: 'v5:projectVectors2d',
+  V5_CHUNK_DOCUMENT: 'v5:chunkDocument',
+  V5_HYBRID_RRF: 'v5:hybridRrf',
+  V5_QUANTIZE_SIM: 'v5:quantizeSim',
+  V5_DEBEZIUM_CFG: 'v5:debeziumCfg',
+  V5_STREAM_WINDOWS: 'v5:streamWindows',
+  V5_SCHEMA_COMPAT: 'v5:schemaCompat',
+  V5_STREAM_IDEMPOTENCY: 'v5:streamIdempotency',
+  V5_INSPECT_COLUMNAR: 'v5:inspectColumnar',
+  V5_PARSE_ICEBERG: 'v5:parseIceberg',
+  V5_LAKEHOUSE_OPS: 'v5:lakehouseOps',
+  V5_CSFLE_TRANSFORM: 'v5:csfleTransform',
+  V5_BLIND_INDEX: 'v5:blindIndex',
+  V5_DIFF_PRIVACY: 'v5:diffPrivacy',
+  V5_K_ANONYMITY: 'v5:kAnonymity',
+  V5_MERKLE_TREE: 'v5:merkleTree',
+  V5_LEDGER_VERIFY: 'v5:ledgerVerify',
+  V5_WATERMARK_ROWS: 'v5:watermarkRows',
+  V5_HOMOMORPHIC_SUM: 'v5:homomorphicSum',
+  V5_CREATE_DB_BRANCH: 'v5:createDbBranch',
+  V5_LIST_DB_BRANCHES: 'v5:listDbBranches'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]

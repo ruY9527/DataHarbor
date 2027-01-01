@@ -198,6 +198,7 @@ interface WorkbenchState {
   openProTab: () => void
   openQueryBuilderTab: (tableName?: string) => void
   openLabTab: () => void
+  openFrontierTab: () => void
   restoreWorkspace: (ws: WorkspaceSnapshot) => void
   closeTab: (id: string) => void
   closeOtherTabs: (id: string) => void
@@ -865,6 +866,31 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       databaseName: get().activeDatabase,
       title: 'SQL Lab (v4)',
       tabType: 'lab',
+      sqlContent: '',
+      cursorPos: 0,
+      sortOrder: get().tabs.length,
+      updatedAt: Date.now()
+    }
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      tabRuntime: { ...s.tabRuntime, [tab.id]: { ...DEFAULT_RUNTIME } }
+    }))
+    get().persistTabs()
+  },
+
+  openFrontierTab: () => {
+    const existing = get().tabs.find((t) => t.tabType === 'frontier')
+    if (existing) {
+      set({ activeTabId: existing.id })
+      return
+    }
+    const tab: TabRecord = {
+      id: genId('v5'),
+      connectionId: get().activeConnectionId,
+      databaseName: get().activeDatabase,
+      title: 'v5 Frontier Studio',
+      tabType: 'frontier',
       sqlContent: '',
       cursorPos: 0,
       sortOrder: get().tabs.length,

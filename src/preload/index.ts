@@ -425,6 +425,43 @@ const api: DataHarborApi = {
     exportDdlTree: (connectionId: string, database: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.V4_EXPORT_DDL_TREE, connectionId, database)
   },
+  v5: {
+    vectorSearch: (records, query, metric, topK) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_VECTOR_SEARCH, records, query, metric, topK),
+    tuneVectorIndex: (params) => ipcRenderer.invoke(IPC_CHANNELS.V5_TUNE_VECTOR_INDEX, params),
+    projectVectors2d: (records) => ipcRenderer.invoke(IPC_CHANNELS.V5_PROJECT_VECTORS_2D, records),
+    chunkDocument: (text, strategy, chunkSize, overlap) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_CHUNK_DOCUMENT, text, strategy, chunkSize, overlap),
+    hybridSearchRrf: (bm25Ids, vectorIds, k) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_HYBRID_RRF, bm25Ids, vectorIds, k),
+    simulateQuantization: (vectors, mode) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_QUANTIZE_SIM, vectors, mode),
+    generateDebeziumConfig: (params) => ipcRenderer.invoke(IPC_CHANNELS.V5_DEBEZIUM_CFG, params),
+    simulateStreamWindows: (events, windowType, sizeSec) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_STREAM_WINDOWS, events, windowType, sizeSec),
+    checkSchemaCompatibility: (oldFields, newFields, mode) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_SCHEMA_COMPAT, oldFields, newFields, mode),
+    detectStreamIdempotency: (events) => ipcRenderer.invoke(IPC_CHANNELS.V5_STREAM_IDEMPOTENCY, events),
+    inspectColumnarFile: (filePath) => ipcRenderer.invoke(IPC_CHANNELS.V5_INSPECT_COLUMNAR, filePath),
+    parseIcebergMetadata: (jsonStr) => ipcRenderer.invoke(IPC_CHANNELS.V5_PARSE_ICEBERG, jsonStr),
+    simulateLakehouseOps: (req) => ipcRenderer.invoke(IPC_CHANNELS.V5_LAKEHOUSE_OPS, req),
+    csfleTransform: (value, keySeed, mode) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_CSFLE_TRANSFORM, value, keySeed, mode),
+    generateBlindIndex: (value, hmacSecret, table, col) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_BLIND_INDEX, value, hmacSecret, table, col),
+    simulateDifferentialPrivacy: (trueValue, sensitivity, epsilon, mechanism) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_DIFF_PRIVACY, trueValue, sensitivity, epsilon, mechanism),
+    auditKAnonymity: (rows, quasiIdentifiers, sensitiveCol) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_K_ANONYMITY, rows, quasiIdentifiers, sensitiveCol),
+    buildMerkleTree: (rows) => ipcRenderer.invoke(IPC_CHANNELS.V5_MERKLE_TREE, rows),
+    verifyLedgerChain: (entries) => ipcRenderer.invoke(IPC_CHANNELS.V5_LEDGER_VERIFY, entries),
+    watermarkNumericRows: (values, recipientId) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_WATERMARK_ROWS, values, recipientId),
+    homomorphicSumDemo: (values) => ipcRenderer.invoke(IPC_CHANNELS.V5_HOMOMORPHIC_SUM, values),
+    createDbBranch: (connectionId, branchName) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V5_CREATE_DB_BRANCH, connectionId, branchName),
+    listDbBranches: (connectionId) => ipcRenderer.invoke(IPC_CHANNELS.V5_LIST_DB_BRANCHES, connectionId)
+  },
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: ConnectionStatusInfo): void => {
       callback(status)

@@ -39,6 +39,7 @@ import { CloudNativeTab } from './components/tools/CloudNativeTab'
 import { ProStudioTab } from './components/tools/ProStudioTab'
 import { QueryBuilderTab } from './components/tools/QueryBuilderTab'
 import { LabSuiteTab } from './components/tools/LabSuiteTab'
+import { FrontierHubTab } from './components/tools/FrontierHubTab'
 import { FeatureHubModal } from './components/tools/FeatureHubModal'
 import { GlobalModals } from './components/tools/Modals'
 import { cn } from './lib/utils'
@@ -59,7 +60,8 @@ const TAB_ICON: Record<TabType, React.ReactNode> = {
   cloud: <Database className="w-3.5 h-3.5 text-sky-400 shrink-0" />,
   pro: <Wrench className="w-3.5 h-3.5 text-violet-400 shrink-0" />,
   qbuilder: <Table2 className="w-3.5 h-3.5 text-pink-400 shrink-0" />,
-  lab: <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+  lab: <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />,
+  frontier: <Share2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
 }
 
 /** O017: Built-in high-contrast Dangerous SQL Confirmation Modal */
@@ -579,6 +581,8 @@ export const App: React.FC = () => {
               <QueryBuilderTab />
             ) : activeTab.tabType === 'lab' ? (
               <LabSuiteTab />
+            ) : activeTab.tabType === 'frontier' ? (
+              <FrontierHubTab />
             ) : (
               <SchemaDiffTab />
             )}
