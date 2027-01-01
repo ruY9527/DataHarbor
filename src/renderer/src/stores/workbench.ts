@@ -1,11 +1,13 @@
 import { create } from 'zustand'
 import type {
+  AiAssistMode,
   AiConfig,
   AppSettings,
   ConnectionConfig,
   ConnectionGroup,
   ConnectionInput,
   ConnectionStatusInfo,
+  DangerousSqlCheck,
   DatabaseMeta,
   DriverCapabilities,
   ExplainResult,
@@ -14,6 +16,7 @@ import type {
   QueryHistoryEntry,
   QueryResult,
   SavedSnippet,
+  SqlValue,
   TabRecord,
   TabType,
   TableRef,
@@ -40,6 +43,26 @@ export type ModalType =
   | 'ai'
   | 'export'
   | 'featureHub'
+  | 'shortcuts'
+
+export interface AiPrefillContext {
+  mode?: AiAssistMode
+  prompt?: string
+  sql?: string
+  errorMessage?: string
+}
+
+export interface PendingDangerConfirm {
+  check: DangerousSqlCheck
+  sql: string
+  resolve: (confirmed: boolean) => void
+}
+
+export interface PendingParamPrompt {
+  paramNames: string[]
+  sql: string
+  resolve: (params: Record<string, SqlValue> | null) => void
+}
 
 export interface ExportTargetContext {
   connectionId: string
@@ -54,6 +77,7 @@ export interface ToastItem {
   id: string
   level: 'info' | 'success' | 'error' | 'warn'
   text: string
+  count?: number
 }
 
 export interface LogMessage {
@@ -131,6 +155,14 @@ interface WorkbenchState {
   modal: ModalType
   editingConnection: ConnectionConfig | null
   exportContext: ExportTargetContext | null
+  aiPrefill: AiPrefillContext | null
+  pendingDangerConfirm: PendingDangerConfirm | null
+  pendingParamPrompt: PendingParamPrompt | null
+  tempWriteWindows: Record<string, number>
+  txActiveByConn: Record<string, boolean>
+  appLocked: boolean
+  pendingToolTable: string | null
+  pendingAnalyticsSubtab: string | null
 
   // Actions
   init: () => Promise<void>
@@ -153,21 +185,27 @@ interface WorkbenchState {
 
   // Tab actions
   openSqlTab: (connectionId?: string | null, database?: string, sql?: string, title?: string) => void
-  openTableTab: (connectionId: string, ref: TableRef) => Promise<void>
+  openTableTab: (connectionId: string, ref: TableRef, initialFilter?: string) => Promise<void>
   openDdlTab: (connectionId: string, ref: TableRef) => Promise<void>
   openDesignerTab: (connectionId: string, ref: TableRef, isNew?: boolean) => void
   openErTab: (connectionId: string, database: string, schema?: string) => void
   openDiffTab: () => void
   openOpsTab: () => void
-  openAnalyticsTab: () => void
+  openAnalyticsTab: (subtab?: string, tableName?: string) => void
   openGovernanceTab: () => void
   openNotebookTab: () => void
   openCloudTab: () => void
   openProTab: () => void
-  openQueryBuilderTab: () => void
+  openQueryBuilderTab: (tableName?: string) => void
   openLabTab: () => void
   restoreWorkspace: (ws: WorkspaceSnapshot) => void
   closeTab: (id: string) => void
+  closeOtherTabs: (id: string) => void
+  closeRightTabs: (id: string) => void
+  closeAllTabs: () => void
+  togglePinTab: (id: string) => void
+  reorderTabs: (fromId: string, toId: string) => void
+  markTabFileSaved: (id: string, filePath?: string) => void
   setActiveTab: (id: string) => void
   updateTabSql: (id: string, sql: string) => void
   updateTabRuntime: (id: string, partial: Partial<TabRuntime>) => void
@@ -195,6 +233,13 @@ interface WorkbenchState {
   setDrawerTab: (tab: BottomTab) => void
   setModal: (modal: ModalType, connection?: ConnectionConfig | null) => void
   openExportModal: (ctx: ExportTargetContext) => void
+  openAiWithContext: (ctx: AiPrefillContext) => void
+  clearAiPrefill: () => void
+  setTempWriteWindow: (connId: string, expiresAt: number) => void
+  setTxActive: (connId: string, active: boolean) => void
+  setAppLocked: (locked: boolean) => void
+  triggerLock: () => Promise<void>
+  clearPendingToolTable: () => void
   updateSettings: (partial: Partial<AppSettings>) => Promise<void>
   refreshAiConfig: () => Promise<void>
   refreshHttpStatus: () => Promise<void>
@@ -256,6 +301,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   modal: null,
   editingConnection: null,
   exportContext: null,
+  aiPrefill: null,
+  pendingDangerConfirm: null,
+  pendingParamPrompt: null,
+  tempWriteWindows: {},
+  txActiveByConn: {},
+  appLocked: false,
+  pendingToolTable: null,
+  pendingAnalyticsSubtab: null,
 
   init: async () => {
     window.api.onConnectionStatus((status) => {
@@ -471,7 +524,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     get().persistTabs()
   },
 
-  openTableTab: async (connectionId, ref) => {
+  openTableTab: async (connectionId, ref, initialFilter) => {
     const existing = get().tabs.find(
       (t) =>
         t.tabType === 'table' &&
@@ -482,6 +535,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     )
     if (existing) {
       set({ activeTabId: existing.id, activeConnectionId: connectionId, activeDatabase: ref.database, activeSchema: ref.schema })
+      if (initialFilter !== undefined) {
+        await get().fetchTabPage(existing.id, 1, { filterClause: initialFilter })
+      }
       return
     }
     const tab: TabRecord = {
@@ -505,14 +561,19 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       activeSchema: ref.schema,
       tabRuntime: {
         ...s.tabRuntime,
-        [tab.id]: { ...DEFAULT_RUNTIME, pageSize: s.settings.defaultLimit, loading: true }
+        [tab.id]: {
+          ...DEFAULT_RUNTIME,
+          pageSize: s.settings.defaultLimit,
+          loading: true,
+          filterClause: initialFilter ?? ''
+        }
       }
     }))
     get().persistTabs()
     try {
       const schema = await get().loadTableSchema(connectionId, ref, true)
       get().updateTabRuntime(tab.id, { tableSchema: schema })
-      await get().fetchTabPage(tab.id, 1)
+      await get().fetchTabPage(tab.id, 1, initialFilter !== undefined ? { filterClause: initialFilter } : undefined)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       get().updateTabRuntime(tab.id, { loading: false, error: msg })
@@ -638,7 +699,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     get().persistTabs()
   },
 
-  openAnalyticsTab: () => {
+  openAnalyticsTab: (subtab, tableName) => {
+    if (subtab || tableName) {
+      set({ pendingAnalyticsSubtab: subtab ?? null, pendingToolTable: tableName ?? null })
+    }
     const existing = get().tabs.find((t) => t.tabType === 'analytics')
     if (existing) {
       set({ activeTabId: existing.id })
@@ -763,7 +827,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     get().persistTabs()
   },
 
-  openQueryBuilderTab: () => {
+  openQueryBuilderTab: (tableName) => {
+    if (tableName) set({ pendingToolTable: tableName })
     const existing = get().tabs.find((t) => t.tabType === 'qbuilder')
     if (existing) {
       set({ activeTabId: existing.id })
@@ -814,6 +879,25 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   },
 
   restoreWorkspace: (ws) => {
+    // O008: Guard unsaved dirty cells or unsaved local SQL edits before overwriting tabs
+    const state = get()
+    const hasUnsaved = state.tabs.some((tab) => {
+      const rt = state.tabRuntime[tab.id]
+      const dirtyGrid =
+        rt &&
+        (Object.keys(rt.dirtyEdits).length > 0 ||
+          rt.deletedRowKeys.length > 0 ||
+          rt.newRows.length > 0)
+      return Boolean(dirtyGrid || tab.dirty)
+    })
+    if (
+      hasUnsaved &&
+      !window.confirm(
+        `You have uncommitted table edits or unsaved SQL changes. Replace all tabs with workspace "${ws.name}"?`
+      )
+    ) {
+      return
+    }
     const rt: Record<string, TabRuntime> = {}
     for (const t of ws.tabs) {
       rt[t.id] = { ...DEFAULT_RUNTIME, pageSize: get().settings.defaultLimit }
@@ -829,8 +913,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   closeTab: (id) => {
     set((s) => {
+      const target = s.tabs.find((t) => t.id === id)
+      if (!target || target.pinned) return s
       const idx = s.tabs.findIndex((t) => t.id === id)
-      if (idx === -1) return s
       const nextTabs = s.tabs.filter((t) => t.id !== id)
       const nextRuntime = { ...s.tabRuntime }
       delete nextRuntime[id]
@@ -840,6 +925,88 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       }
       return { tabs: nextTabs, activeTabId: nextActive, tabRuntime: nextRuntime }
     })
+    get().persistTabs()
+  },
+
+  closeOtherTabs: (id) => {
+    set((s) => {
+      const nextTabs = s.tabs.filter((t) => t.id === id || t.pinned)
+      const keep = new Set(nextTabs.map((t) => t.id))
+      const nextRuntime: Record<string, TabRuntime> = {}
+      for (const k of Object.keys(s.tabRuntime)) {
+        if (keep.has(k)) nextRuntime[k] = s.tabRuntime[k]
+      }
+      return { tabs: nextTabs, activeTabId: id, tabRuntime: nextRuntime }
+    })
+    get().persistTabs()
+  },
+
+  closeRightTabs: (id) => {
+    set((s) => {
+      const idx = s.tabs.findIndex((t) => t.id === id)
+      if (idx === -1) return s
+      const nextTabs = s.tabs.filter((t, i) => i <= idx || t.pinned)
+      const keep = new Set(nextTabs.map((t) => t.id))
+      const nextRuntime: Record<string, TabRuntime> = {}
+      for (const k of Object.keys(s.tabRuntime)) {
+        if (keep.has(k)) nextRuntime[k] = s.tabRuntime[k]
+      }
+      const nextActive = keep.has(s.activeTabId ?? '') ? s.activeTabId : id
+      return { tabs: nextTabs, activeTabId: nextActive, tabRuntime: nextRuntime }
+    })
+    get().persistTabs()
+  },
+
+  closeAllTabs: () => {
+    set((s) => {
+      const nextTabs = s.tabs.filter((t) => t.pinned)
+      const keep = new Set(nextTabs.map((t) => t.id))
+      const nextRuntime: Record<string, TabRuntime> = {}
+      for (const k of Object.keys(s.tabRuntime)) {
+        if (keep.has(k)) nextRuntime[k] = s.tabRuntime[k]
+      }
+      return { tabs: nextTabs, activeTabId: nextTabs[0]?.id ?? null, tabRuntime: nextRuntime }
+    })
+    get().persistTabs()
+  },
+
+  togglePinTab: (id) => {
+    set((s) => {
+      const updated = s.tabs.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t))
+      updated.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+      return { tabs: updated }
+    })
+    get().persistTabs()
+  },
+
+  reorderTabs: (fromId, toId) => {
+    if (fromId === toId) return
+    set((s) => {
+      const arr = [...s.tabs]
+      const fromIdx = arr.findIndex((t) => t.id === fromId)
+      const toIdx = arr.findIndex((t) => t.id === toId)
+      if (fromIdx === -1 || toIdx === -1) return s
+      const [moved] = arr.splice(fromIdx, 1)
+      arr.splice(toIdx, 0, moved)
+      return { tabs: arr.map((t, i) => ({ ...t, sortOrder: i })) }
+    })
+    get().persistTabs()
+  },
+
+  markTabFileSaved: (id, filePath) => {
+    set((s) => ({
+      tabs: s.tabs.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              filePath: filePath ?? t.filePath,
+              title: filePath ? filePath.split(/[\\/]/).pop() || t.title : t.title,
+              dirty: false,
+              updatedAt: Date.now()
+            }
+          : t
+      )
+    }))
     get().persistTabs()
   },
 
@@ -856,7 +1023,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   updateTabSql: (id, sql) => {
     set((s) => ({
-      tabs: s.tabs.map((t) => (t.id === id ? { ...t, sqlContent: sql, updatedAt: Date.now() } : t))
+      tabs: s.tabs.map((t) =>
+        t.id === id ? { ...t, sqlContent: sql, dirty: Boolean(t.filePath), updatedAt: Date.now() } : t
+      )
     }))
     get().persistTabs()
   },
@@ -890,38 +1059,24 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     const sql = (sqlOverride ?? tab.sqlContent).trim()
     if (!sql) return
 
-    // F111: Dangerous SQL & Production Table-Name Strong Confirmation Guard
+    // F111 + O017: Built-in high-contrast Dangerous SQL Confirmation Modal
     try {
       const check = await window.api.security.checkDangerousSql(connId, sql)
       if (check.isDangerous) {
-        if (check.requiresTableConfirmation && check.affectedTables.length > 0) {
-          const expectedTable = check.affectedTables[0]
-          const typed = window.prompt(
-            `[DataHarbor Safety Guard — ${check.riskLevel.toUpperCase()}]\n\n` +
-              check.reasons.map((r) => `• ${r}`).join('\n') +
-              `\n\nType "${expectedTable}" to confirm execution:`
-          )
-          if (typed !== expectedTable) {
-            get().addMessage({ level: 'warn', text: `Blocked dangerous SQL (table confirmation cancelled).`, sql })
-            return
-          }
-        } else {
-          const confirmed = window.confirm(
-            `[DataHarbor Safety Guard — ${check.riskLevel.toUpperCase()}]\n\n` +
-              check.reasons.map((r) => `• ${r}`).join('\n') +
-              `\n\nProceed with executing this SQL?`
-          )
-          if (!confirmed) {
-            get().addMessage({ level: 'warn', text: `Cancelled dangerous SQL: ${check.reasons.join('; ')}`, sql })
-            return
-          }
+        const confirmed = await new Promise<boolean>((resolve) => {
+          set({ pendingDangerConfirm: { check, sql, resolve } })
+        })
+        set({ pendingDangerConfirm: null })
+        if (!confirmed) {
+          get().addMessage({ level: 'warn', text: `Cancelled dangerous SQL: ${check.reasons.join('; ')}`, sql })
+          return
         }
       }
     } catch {
       // non-fatal
     }
 
-    // F128: Extract :param / {{var}} placeholders and prompt user for values
+    // F128 + O031: Built-in multi-field Parameterized Query Modal with Presets
     const stripped = sql.replace(/'(?:''|[^'])*'/g, "''").replace(/--.*$/gm, '')
     const paramNames = Array.from(
       new Set([
@@ -929,11 +1084,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         ...Array.from(stripped.matchAll(/(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)/g)).map((m) => m[1])
       ])
     )
-    const params: Record<string, string | number | boolean | null> = {}
-    for (const pName of paramNames) {
-      const entered = window.prompt(`Parameter value for "${pName}" (leave empty for NULL):`, '')
-      if (entered === null) return
-      params[pName] = entered === '' ? null : /^-?\d+(\.\d+)?$/.test(entered) ? Number(entered) : entered
+    let params: Record<string, SqlValue> | undefined
+    if (paramNames.length > 0) {
+      const filled = await new Promise<Record<string, SqlValue> | null>((resolve) => {
+        set({ pendingParamPrompt: { paramNames, sql, resolve } })
+      })
+      set({ pendingParamPrompt: null })
+      if (filled === null) return
+      params = filled
     }
 
     const queryId = genId('qry')
@@ -1091,11 +1249,21 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   },
 
   pushToast: (toast) => {
+    // O009: Deduplicate identical toast notifications with counter
+    const existing = get().toasts.find((t) => t.level === toast.level && t.text === toast.text)
+    if (existing) {
+      set((s) => ({
+        toasts: s.toasts.map((t) =>
+          t.id === existing.id ? { ...t, count: (t.count ?? 1) + 1 } : t
+        )
+      }))
+      return
+    }
     const id = genId('toast')
-    set((s) => ({ toasts: [...s.toasts, { ...toast, id }].slice(-4) }))
+    set((s) => ({ toasts: [...s.toasts, { ...toast, id, count: 1 }].slice(-4) }))
     setTimeout(() => {
       set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
-    }, 3200)
+    }, toast.level === 'error' ? 5000 : 3200)
   },
 
   dismissToast: (id) => {
@@ -1107,6 +1275,30 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   setDrawerTab: (tab) => set({ drawerTab: tab, drawerOpen: true }),
   setModal: (modal, connection = null) => set({ modal, editingConnection: connection }),
   openExportModal: (ctx) => set({ modal: 'export', exportContext: ctx }),
+  openAiWithContext: (ctx) => set({ modal: 'ai', aiPrefill: ctx }),
+  clearAiPrefill: () => set({ aiPrefill: null }),
+  setTempWriteWindow: (connId, expiresAt) =>
+    set((s) => ({
+      tempWriteWindows: { ...s.tempWriteWindows, [connId]: expiresAt }
+    })),
+  setTxActive: (connId, active) =>
+    set((s) => ({
+      txActiveByConn: { ...s.txActiveByConn, [connId]: active }
+    })),
+  setAppLocked: (locked) => set({ appLocked: locked }),
+  triggerLock: async () => {
+    const st = await window.api.security.lockStatus()
+    if (st.hasMasterPassword) {
+      set({ appLocked: true })
+    } else {
+      get().pushToast({
+        level: 'warn',
+        text: 'Set a Master Password in Feature Hub -> Security first to enable lock screen.'
+      })
+      set({ modal: 'featureHub' })
+    }
+  },
+  clearPendingToolTable: () => set({ pendingToolTable: null, pendingAnalyticsSubtab: null }),
 
   updateSettings: async (partial) => {
     const next = await window.api.settings.save(partial)

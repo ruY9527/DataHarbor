@@ -1,7 +1,8 @@
 import React, { useState } from 'react'
 import { FlaskConical, DollarSign, Braces, Wrench, Radio, FileOutput } from 'lucide-react'
-import type { BoundaryProbeItem, BroadcastQueryItem, SqlUnitTestResult } from '@shared/types'
+import type { BoundaryProbeItem, BroadcastQueryItem, SqlUnitTestCase, SqlUnitTestResult } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
+import { TableSelect } from '../common/TableSelect'
 import {
   buildBatchDeleteScript,
   buildCaseWhenSql,
@@ -32,14 +33,21 @@ export const LabSuiteTab: React.FC = () => {
   const [section, setSection] = useState<LabSection>('testing')
   const [outText, setOutText] = useState('')
 
-  // Testing & Pre-Checks (F301-F310)
-  const [testSql, setTestSql] = useState('SELECT 1 AS ok;')
-  const [minRows, setMinRows] = useState(1)
+  // Testing & Pre-Checks (F301-F310 + O098 multi-case suite)
+  const [unitTests, setUnitTests] = useState<SqlUnitTestCase[]>([
+    { id: 't1', name: 'Smoke Check', sql: 'SELECT 1 AS ok;', expectedMinRows: 1 }
+  ])
   const [testResults, setTestResults] = useState<SqlUnitTestResult[]>([])
   const [probeSql, setProbeSql] = useState('SELECT :val AS v;')
   const [probeResults, setProbeResults] = useState<BoundaryProbeItem[]>([])
   const [preTable, setPreTable] = useState('')
   const [preCol, setPreCol] = useState('')
+
+  // O078: Selectable diagnostic batch items
+  const [diagItems, setDiagItems] = useState<{ key: string; label: string; sql: string; selected: boolean }[]>([])
+
+  // O069: Parsed offline DDL ER graph visual state
+  const [offlineEr, setOfflineEr] = useState<ReturnType<typeof parseDdlToErGraph> | null>(null)
 
   // Finance & Analytics (F311-F320)
   const [seqInput, setSeqInput] = useState('101, 102, 104, 105, 105, 108')
@@ -98,36 +106,83 @@ export const LabSuiteTab: React.FC = () => {
       <div className="flex-1 overflow-auto p-4 space-y-4">
         {section === 'testing' && (
           <div className="space-y-4 max-w-4xl">
+            {/* O098: Multi-Case SQL Unit Test Regression Suite */}
             <div className="p-3 rounded-lg border dh-border dh-surface space-y-2">
-              <div className="font-semibold">F301 SQL Unit Test &amp; F303 Idempotency Check</div>
-              <textarea value={testSql} onChange={(e) => setTestSql(e.target.value)} rows={2} className="w-full p-2 rounded border dh-border dh-editor font-mono" />
+              <div className="flex items-center justify-between">
+                <span className="font-semibold">F301/O098: SQL Unit Test Regression Suite ({unitTests.length} cases)</span>
+                <button
+                  onClick={() =>
+                    setUnitTests((prev) => [
+                      ...prev,
+                      { id: `t-${Date.now()}`, name: `Case #${prev.length + 1}`, sql: 'SELECT 1;', expectedMinRows: 1 }
+                    ])
+                  }
+                  className="px-2 py-0.5 rounded border dh-border cursor-pointer"
+                >
+                  + Add Test Case
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {unitTests.map((tc, idx) => (
+                  <div key={tc.id} className="flex items-center gap-2">
+                    <input
+                      value={tc.name}
+                      onChange={(e) => setUnitTests((p) => p.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))}
+                      className="w-32 px-2 py-1 rounded border dh-border dh-editor"
+                    />
+                    <input
+                      value={tc.sql}
+                      onChange={(e) => setUnitTests((p) => p.map((x, i) => (i === idx ? { ...x, sql: e.target.value } : x)))}
+                      className="flex-1 px-2 py-1 rounded border dh-border dh-editor font-mono"
+                    />
+                    <input
+                      type="number"
+                      value={tc.expectedMinRows ?? 1}
+                      onChange={(e) =>
+                        setUnitTests((p) => p.map((x, i) => (i === idx ? { ...x, expectedMinRows: Number(e.target.value) } : x)))
+                      }
+                      className="w-16 px-2 py-1 rounded border dh-border dh-editor"
+                      title="Expected Min Rows"
+                    />
+                    <button
+                      onClick={() => setUnitTests((p) => p.filter((_, i) => i !== idx))}
+                      className="text-rose-400 cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
               <div className="flex items-center gap-2">
-                <label className="flex items-center gap-1">
-                  Min Rows:
-                  <input type="number" value={minRows} onChange={(e) => setMinRows(Number(e.target.value))} className="w-16 px-2 py-1 rounded border dh-border dh-editor" />
-                </label>
                 <button
                   onClick={async () => {
-                    if (!requireDb()) return
-                    const res = await window.api.v4.runUnitTests(activeConnectionId!, activeDatabase, [
-                      { id: 't1', name: 'Assertion #1', sql: testSql, expectedMinRows: minRows }
-                    ])
+                    if (!requireDb() || unitTests.length === 0) return
+                    const res = await window.api.v4.runUnitTests(activeConnectionId!, activeDatabase, unitTests)
                     setTestResults(res)
                   }}
                   className="px-3 py-1 rounded bg-emerald-600 text-white cursor-pointer"
                 >
-                  Run SQL Unit Test
+                  Run Full Suite ({unitTests.length})
                 </button>
                 <button
                   onClick={async () => {
-                    if (!requireDb()) return
-                    const r = await window.api.v4.checkIdempotency(activeConnectionId!, activeDatabase, testSql)
+                    if (!requireDb() || !unitTests[0]) return
+                    const r = await window.api.v4.checkIdempotency(activeConnectionId!, activeDatabase, unitTests[0].sql)
                     pushToast({ level: r.idempotent ? 'success' : 'warn', text: r.detail })
                   }}
                   className="px-3 py-1 rounded border dh-border cursor-pointer"
                 >
                   Check Idempotency (F303)
                 </button>
+                {testResults.length > 0 && (
+                  <span className="ml-auto font-mono text-[11px]">
+                    Pass Rate:{' '}
+                    <b className="text-emerald-400">
+                      {testResults.filter((r) => r.passed).length}/{testResults.length} (
+                      {Math.round((testResults.filter((r) => r.passed).length / testResults.length) * 100)}%)
+                    </b>
+                  </span>
+                )}
               </div>
               {testResults.map((r) => (
                 <div key={r.id} className="p-2 rounded border dh-border flex justify-between">
@@ -161,7 +216,7 @@ export const LabSuiteTab: React.FC = () => {
               <div className="p-3 rounded-lg border dh-border dh-surface space-y-2">
                 <div className="font-semibold">F306-F308: Constraint &amp; Narrowing Pre-Checks</div>
                 <div className="flex gap-2">
-                  <input value={preTable} onChange={(e) => setPreTable(e.target.value)} placeholder="Table" className="flex-1 px-2 py-1 rounded border dh-border dh-editor" />
+                  <TableSelect value={preTable} onChange={setPreTable} placeholder="Table" className="flex-1 px-2 py-1 rounded border dh-border dh-editor text-xs" />
                   <input value={preCol} onChange={(e) => setPreCol(e.target.value)} placeholder="Column" className="flex-1 px-2 py-1 rounded border dh-border dh-editor" />
                 </div>
                 <div className="flex gap-1.5 flex-wrap">
@@ -290,7 +345,7 @@ export const LabSuiteTab: React.FC = () => {
         {section === 'sqlgen' && (
           <div className="space-y-3 max-w-4xl">
             <div className="flex gap-2 flex-wrap items-center">
-              <input value={genTable} onChange={(e) => setGenTable(e.target.value)} className="px-2.5 py-1 rounded border dh-border dh-surface w-40" placeholder="Table name" />
+              <TableSelect value={genTable} onChange={setGenTable} className="px-2.5 py-1 rounded border dh-border dh-surface w-40 text-xs" placeholder="Table name" />
               <button onClick={() => setOutText(buildCaseWhenSql('amount', [{ cond: '< 100', label: 'Small' }, { cond: '< 1000', label: 'Medium' }], 'Large'))} className="px-2.5 py-1 rounded border dh-border cursor-pointer">CASE WHEN (F351)</button>
               <button onClick={() => setOutText(buildWindowFunctionSql(genTable, 'ROW_NUMBER', 'amount', 'user_id', 'created_at'))} className="px-2.5 py-1 rounded border dh-border cursor-pointer">Window Fn (F352)</button>
               <button onClick={() => setOutText(buildRecursiveTreeCte(genTable, 'id', 'parent_id', '1'))} className="px-2.5 py-1 rounded border dh-border cursor-pointer">Recursive CTE (F353)</button>
@@ -325,7 +380,16 @@ export const LabSuiteTab: React.FC = () => {
               <button
                 onClick={async () => {
                   if (!requireDb()) return
-                  setOutText(JSON.stringify(await window.api.v4.scanZombieTables(activeConnectionId!, activeDatabase), null, 2))
+                  const zombies = await window.api.v4.scanZombieTables(activeConnectionId!, activeDatabase)
+                  setDiagItems(
+                    zombies.map((z) => ({
+                      key: `z-${z.table}`,
+                      label: `${z.table} (${z.rowCount} rows · ${z.reason})`,
+                      sql: `DROP TABLE IF EXISTS ${z.table};`,
+                      selected: true
+                    }))
+                  )
+                  setOutText(JSON.stringify(zombies, null, 2))
                 }}
                 className="px-2.5 py-1 rounded bg-amber-600 text-white cursor-pointer"
               >
@@ -334,7 +398,16 @@ export const LabSuiteTab: React.FC = () => {
               <button
                 onClick={async () => {
                   if (!requireDb()) return
-                  setOutText(JSON.stringify(await window.api.v4.scanMissingAuditCols(activeConnectionId!, activeDatabase), null, 2))
+                  const audits = await window.api.v4.scanMissingAuditCols(activeConnectionId!, activeDatabase)
+                  setDiagItems(
+                    audits.map((a) => ({
+                      key: `a-${a.table}`,
+                      label: `${a.table} (missing: ${a.missing.join(', ')})`,
+                      sql: a.alterSql,
+                      selected: true
+                    }))
+                  )
+                  setOutText(JSON.stringify(audits, null, 2))
                 }}
                 className="px-2.5 py-1 rounded border dh-border cursor-pointer"
               >
@@ -368,6 +441,36 @@ export const LabSuiteTab: React.FC = () => {
                 Weak Accounts (F371)
               </button>
             </div>
+
+            {/* O078: Checkable batch SQL generator for Zombie Tables & Missing Audit Columns */}
+            {diagItems.length > 0 && (
+              <div className="p-3 rounded-lg border dh-border dh-surface space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">Batch Action Checklist ({diagItems.filter((x) => x.selected).length}/{diagItems.length} selected)</span>
+                  <button
+                    onClick={() => {
+                      const combined = diagItems.filter((x) => x.selected).map((x) => x.sql).join('\n')
+                      openSqlTab(activeConnectionId, activeDatabase, combined, 'batch_maintenance.sql')
+                    }}
+                    className="px-2.5 py-1 rounded bg-emerald-600 text-white cursor-pointer"
+                  >
+                    Generate Batch SQL (O078)
+                  </button>
+                </div>
+                {diagItems.map((item, idx) => (
+                  <label key={item.key} className="flex items-center gap-2 text-[11px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={item.selected}
+                      onChange={(e) =>
+                        setDiagItems((prev) => prev.map((x, i) => (i === idx ? { ...x, selected: e.target.checked } : x)))
+                      }
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
 
             {/* F390 Multi-Connection Broadcast Query */}
             <div className="p-3 rounded-lg border dh-border dh-surface space-y-2">
@@ -441,10 +544,55 @@ export const LabSuiteTab: React.FC = () => {
               <div className="font-semibold">F399 Offline DDL→ER &amp; F394/F395 LaTeX/Jira</div>
               <textarea value={ddlOffline} onChange={(e) => setDdlOffline(e.target.value)} rows={4} className="w-full p-2 rounded border dh-border dh-editor font-mono" />
               <div className="flex gap-2 flex-wrap">
-                <button onClick={() => setOutText(JSON.stringify(parseDdlToErGraph(ddlOffline), null, 2))} className="px-2.5 py-1 rounded bg-indigo-600 text-white cursor-pointer">Parse DDL → ER Graph</button>
+                <button
+                  onClick={() => {
+                    const parsed = parseDdlToErGraph(ddlOffline)
+                    setOfflineEr(parsed)
+                    setOutText(JSON.stringify(parsed, null, 2))
+                  }}
+                  className="px-2.5 py-1 rounded bg-indigo-600 text-white cursor-pointer"
+                >
+                  Parse DDL → Visual ER (O069)
+                </button>
                 <button onClick={() => setOutText(rowsToLatexTable(['id', 'name'], [{ id: 1, name: 'Alice' }]))} className="px-2.5 py-1 rounded border dh-border cursor-pointer">Sample LaTeX (F394)</button>
                 <button onClick={() => setOutText(rowsToMarkupTable(['id', 'name'], [{ id: 1, name: 'Alice' }], 'jira'))} className="px-2.5 py-1 rounded border dh-border cursor-pointer">Sample Jira (F395)</button>
               </div>
+              {/* O069: Interactive Visual Offline ER Canvas */}
+              {offlineEr && offlineEr.tables.length > 0 && (
+                <div className="p-2 rounded border dh-border bg-black/25 overflow-x-auto">
+                  <svg width={Math.max(420, offlineEr.tables.length * 185)} height={180} className="block">
+                    {offlineEr.edges.map((e, i) => {
+                      const sIdx = offlineEr.tables.findIndex((t) => t.name === e.from)
+                      const tIdx = offlineEr.tables.findIndex((t) => t.name === e.to)
+                      if (sIdx < 0 || tIdx < 0) return null
+                      return (
+                        <line
+                          key={i}
+                          x1={sIdx * 180 + 85}
+                          y1={90}
+                          x2={tIdx * 180 + 85}
+                          y2={90}
+                          stroke="#38bdf8"
+                          strokeWidth={2}
+                          strokeDasharray="4 3"
+                        />
+                      )
+                    })}
+                    {offlineEr.tables.map((t, idx) => (
+                      <g key={t.name} transform={`translate(${10 + idx * 180}, 16)`}>
+                        <rect width={155} height={140} rx={6} fill="#0f172a" stroke="#334155" />
+                        <rect width={155} height={24} rx={6} fill="#2563eb" />
+                        <text x={8} y={16} fill="#fff" fontSize={11} fontWeight={600}>{t.name}</text>
+                        {t.columns.slice(0, 6).map((c, ci) => (
+                          <text key={c} x={8} y={40 + ci * 16} fill="#cbd5e1" fontSize={10} fontFamily="monospace">
+                            • {c}
+                          </text>
+                        ))}
+                      </g>
+                    ))}
+                  </svg>
+                </div>
+              )}
             </div>
           </div>
         )}

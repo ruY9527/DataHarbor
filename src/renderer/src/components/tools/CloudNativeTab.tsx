@@ -16,7 +16,7 @@ import { useWorkbenchStore } from '../../stores/workbench'
  * Self-Performance Monitor, Pop-out Window & Built-in MCP Server Gateway.
  */
 export const CloudNativeTab: React.FC = () => {
-  const { activeConnectionId, activeDatabase, refreshConnections, pushToast } = useWorkbenchStore()
+  const { activeConnectionId, activeDatabase, refreshConnections, connect, pushToast } = useWorkbenchStore()
   const [dockerList, setDockerList] = useState<DockerDbContainer[]>([])
   const [k8sList, setK8sList] = useState<import('@shared/types').K8sServiceTarget[]>([])
   const [k8sNs, setK8sNs] = useState('default')
@@ -56,29 +56,67 @@ export const CloudNativeTab: React.FC = () => {
             <Radio className="w-4 h-4 text-emerald-400" />
             F200: Built-in MCP Server (AI Agent Safe Gateway)
           </div>
-          <button
-            onClick={async () => {
-              const next = await window.api.native.toggleMcp(!mcpStatus.running, mcpStatus.port)
-              setMcpStatus(next)
-              pushToast({
-                level: 'success',
-                text: next.running ? `MCP Server listening at ${next.url}` : 'MCP Server stopped.'
-              })
-            }}
-            className={`px-3 py-1 rounded text-white cursor-pointer ${
-              mcpStatus.running ? 'bg-rose-600' : 'bg-emerald-600'
-            }`}
-          >
-            {mcpStatus.running ? 'Stop MCP Server' : 'Start MCP Server'}
-          </button>
+          <div className="flex items-center gap-2">
+            {/* O088: One-click copy mcp.json client config */}
+            <button
+              onClick={() => {
+                const cfg = JSON.stringify(
+                  {
+                    mcpServers: {
+                      dataharbor: {
+                        url: mcpStatus.url || `http://127.0.0.1:${mcpStatus.port}/mcp`,
+                        transport: 'http'
+                      }
+                    }
+                  },
+                  null,
+                  2
+                )
+                void navigator.clipboard.writeText(cfg)
+                pushToast({ level: 'success', text: 'Copied Cursor / Claude / Antigravity mcp.json config.' })
+              }}
+              className="px-2.5 py-1 rounded border dh-border hover:bg-slate-500/10 cursor-pointer"
+            >
+              Copy mcp.json (O088)
+            </button>
+            <button
+              onClick={async () => {
+                const next = await window.api.native.toggleMcp(!mcpStatus.running, mcpStatus.port)
+                setMcpStatus(next)
+                pushToast({
+                  level: 'success',
+                  text: next.running ? `MCP Server listening at ${next.url}` : 'MCP Server stopped.'
+                })
+              }}
+              className={`px-3 py-1 rounded text-white cursor-pointer ${
+                mcpStatus.running ? 'bg-rose-600' : 'bg-emerald-600'
+              }`}
+            >
+              {mcpStatus.running ? 'Stop MCP Server' : 'Start MCP Server'}
+            </button>
+          </div>
         </div>
         <div className="dh-muted">
           Exposes {mcpStatus.toolCount} tools (<code>list_connections</code>, <code>list_tables</code>,{' '}
-          <code>describe_table</code>, <code>execute_readonly_query</code>) with mandatory Read-Only & Audit guards.
+          <code>describe_table</code>, <code>execute_readonly_query</code>) with mandatory Read-Only &amp; Audit guards.
           {mcpStatus.running && (
             <span className="ml-2 text-emerald-400 font-mono">{mcpStatus.url}</span>
           )}
+          <span className="ml-2 font-mono">· Total Calls: <b>{mcpStatus.callCount ?? 0}</b></span>
         </div>
+        {/* O089: Recent MCP tool call telemetry */}
+        {(mcpStatus.recentCalls?.length ?? 0) > 0 && (
+          <div className="p-2 rounded bg-black/20 border dh-border space-y-1 text-[11px] font-mono">
+            {mcpStatus.recentCalls!.slice(0, 5).map((c, idx) => (
+              <div key={idx} className="flex justify-between gap-2">
+                <span className={c.status === 'blocked' ? 'text-rose-400' : 'text-emerald-400'}>
+                  [{c.status}] {c.tool}: {c.summary}
+                </span>
+                <span className="dh-subtle shrink-0">{new Date(c.timestamp).toLocaleTimeString()}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -102,30 +140,47 @@ export const CloudNativeTab: React.FC = () => {
           {dockerList.length === 0 ? (
             <div className="dh-muted">Click "Scan Docker" to detect local MySQL/PG/Redis/ClickHouse containers.</div>
           ) : (
-            dockerList.map((d) => (
-              <div key={d.id} className="p-2 rounded border dh-border flex items-center justify-between">
-                <div>
-                  <strong>{d.name}</strong> ({d.dbType}:{d.hostPort})
-                  <div className="dh-muted text-[11px]">{d.status}</div>
+            dockerList.map((d) => {
+              const isUp = /^up/i.test(d.status)
+              return (
+                <div key={d.id} className="p-2 rounded border dh-border flex items-center justify-between gap-2">
+                  <div>
+                    <strong>{d.name}</strong> ({d.dbType}:{d.hostPort})
+                    <div className="dh-muted text-[11px]">{d.status}</div>
+                  </div>
+                  {/* O096: Start / Stop + Add & Connect Now */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={async () => {
+                        const msg = await window.api.cloud.controlDocker(d.id, isUp ? 'stop' : 'start')
+                        pushToast({ level: 'info', text: msg })
+                        setDockerList(await window.api.cloud.discoverDocker())
+                      }}
+                      className={`px-2 py-1 rounded border dh-border cursor-pointer ${isUp ? 'text-rose-400' : 'text-emerald-400'}`}
+                    >
+                      {isUp ? 'Stop' : 'Start'}
+                    </button>
+                    <button
+                      onClick={async () => {
+                        const saved = await window.api.connections.save({
+                          name: `Docker: ${d.name}`,
+                          dbType: d.dbType,
+                          host: '127.0.0.1',
+                          port: d.hostPort,
+                          envTag: 'local'
+                        })
+                        await refreshConnections()
+                        if (isUp) await connect(saved.id).catch(() => undefined)
+                        pushToast({ level: 'success', text: `Added & connected "${saved.name}".` })
+                      }}
+                      className="px-2 py-1 rounded bg-emerald-600 text-white cursor-pointer"
+                    >
+                      {isUp ? 'Connect Now' : 'Add'}
+                    </button>
+                  </div>
                 </div>
-                <button
-                  onClick={async () => {
-                    await window.api.connections.save({
-                      name: `Docker: ${d.name}`,
-                      dbType: d.dbType,
-                      host: '127.0.0.1',
-                      port: d.hostPort,
-                      envTag: 'local'
-                    })
-                    await refreshConnections()
-                    pushToast({ level: 'success', text: `Added connection for Docker container "${d.name}".` })
-                  }}
-                  className="px-2 py-1 rounded bg-emerald-600 text-white cursor-pointer"
-                >
-                  Add
-                </button>
-              </div>
-            ))
+              )
+            })
           )}
         </div>
 

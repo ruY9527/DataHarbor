@@ -13,6 +13,7 @@ export const SchemaDiffTab: React.FC = () => {
   const [tgtDb, setTgtDb] = useState('')
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<SchemaDiffResult | null>(null)
+  const [migStyle, setMigStyle] = useState<'flyway' | 'prisma' | 'goose'>('flyway')
 
   const handleCompare = async (): Promise<void> => {
     if (!srcConn || !srcDb || !tgtConn || !tgtDb) {
@@ -114,14 +115,49 @@ export const SchemaDiffTab: React.FC = () => {
         </button>
 
         {result && result.allSyncSql.length > 0 && (
-          <button
-            onClick={() =>
-              openSqlTab(tgtConn, tgtDb, result.allSyncSql.join('\n\n'), 'schema_sync.sql')
-            }
-            className="h-8 px-3 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Copy className="w-3.5 h-3.5" /> Open Sync SQL in Tab
-          </button>
+          <>
+            <button
+              onClick={() =>
+                openSqlTab(tgtConn, tgtDb, result.allSyncSql.join('\n\n'), 'schema_sync.sql')
+              }
+              className="h-8 px-3 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" /> Open Sync SQL in Tab
+            </button>
+            {/* O060: Direct Up/Down Migration Export */}
+            <select
+              value={migStyle}
+              onChange={(e) => setMigStyle(e.target.value as 'flyway' | 'prisma' | 'goose')}
+              className="h-8 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+            >
+              <option value="flyway">Flyway</option>
+              <option value="prisma">Prisma</option>
+              <option value="goose">Goose</option>
+            </select>
+            <button
+              onClick={async () => {
+                const pair = await window.api.export.generateMigration(
+                  {
+                    sourceConnectionId: srcConn,
+                    sourceDatabase: srcDb,
+                    targetConnectionId: tgtConn,
+                    targetDatabase: tgtDb
+                  },
+                  `diff_${srcDb}_to_${tgtDb}`,
+                  migStyle
+                )
+                openSqlTab(
+                  tgtConn,
+                  tgtDb,
+                  `-- UP (${pair.upFilename})\n${pair.upSql}\n\n-- DOWN (${pair.downFilename})\n${pair.downSql}`,
+                  pair.upFilename
+                )
+              }}
+              className="h-8 px-3 rounded border border-indigo-500/40 bg-indigo-500/10 text-indigo-400 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              Export Up/Down Migration (O060)
+            </button>
+          </>
         )}
       </div>
 

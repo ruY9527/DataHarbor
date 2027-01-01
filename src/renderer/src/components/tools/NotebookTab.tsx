@@ -20,10 +20,14 @@ export const NotebookTab: React.FC = () => {
   const [explainDiff, setExplainDiff] = useState<ExplainDiffResult | null>(null)
   const [subMode, setSubMode] = useState<'notebook' | 'explain_diff' | 'runbooks' | 'federated'>('notebook')
 
-  // F184 Runbooks
+  // F184 + O095 Multi-step Runbooks with per-step status lamps
   const [runbooks, setRunbooks] = useState<import('@shared/types').SqlRunbook[]>([])
   const [rbName, setRbName] = useState('Safe Release Runbook')
-  const [rbSql, setRbSql] = useState('SELECT COUNT(*) AS cnt FROM sqlite_master;')
+  const [rbDraftSteps, setRbDraftSteps] = useState<import('@shared/types').RunbookStep[]>([
+    { id: 'st-1', title: 'Pre-check Row Count', kind: 'check', sql: 'SELECT COUNT(*) AS cnt FROM sqlite_master;' },
+    { id: 'st-2', title: 'Verify Integrity', kind: 'verify', sql: 'SELECT 1 AS verified;' }
+  ])
+  const [rbStepStatuses, setRbStepStatuses] = useState<Record<string, 'ok' | 'err'>>({})
   const [rbLog, setRbLog] = useState('')
 
   // F186 Federated Cross-DB JOIN
@@ -171,18 +175,55 @@ export const NotebookTab: React.FC = () => {
 
           {cells.map((cell, idx) => (
             <div key={cell.id} className="p-3 rounded-lg border dh-border dh-surface space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="uppercase text-[10px] font-semibold dh-muted">
                   Cell #{idx + 1} · {cell.kind}
                 </span>
-                {cell.kind === 'sql' && (
+                <div className="flex items-center gap-1">
                   <button
-                    onClick={() => void runCell(cell)}
-                    className="px-2 py-0.5 rounded bg-emerald-600 text-white inline-flex items-center gap-1 cursor-pointer"
+                    disabled={idx === 0}
+                    onClick={() =>
+                      setCells((prev) => {
+                        const arr = [...prev]
+                        ;[arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]]
+                        return arr
+                      })
+                    }
+                    className="px-1.5 py-0.5 rounded border dh-border disabled:opacity-30 cursor-pointer"
+                    title="Move Cell Up (O094)"
                   >
-                    <Play className="w-3 h-3" /> Run Cell
+                    ↑
                   </button>
-                )}
+                  <button
+                    disabled={idx === cells.length - 1}
+                    onClick={() =>
+                      setCells((prev) => {
+                        const arr = [...prev]
+                        ;[arr[idx + 1], arr[idx]] = [arr[idx], arr[idx + 1]]
+                        return arr
+                      })
+                    }
+                    className="px-1.5 py-0.5 rounded border dh-border disabled:opacity-30 cursor-pointer"
+                    title="Move Cell Down (O094)"
+                  >
+                    ↓
+                  </button>
+                  <button
+                    onClick={() => setCells((prev) => prev.filter((c) => c.id !== cell.id))}
+                    className="px-1.5 py-0.5 rounded border border-rose-500/30 text-rose-400 cursor-pointer"
+                    title="Delete Cell (O094)"
+                  >
+                    ×
+                  </button>
+                  {cell.kind === 'sql' && (
+                    <button
+                      onClick={() => void runCell(cell)}
+                      className="px-2 py-0.5 rounded bg-emerald-600 text-white inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Play className="w-3 h-3" /> Run Cell
+                    </button>
+                  )}
+                </div>
               </div>
               <textarea
                 value={cell.content}
@@ -200,7 +241,18 @@ export const NotebookTab: React.FC = () => {
             </div>
           ))}
 
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
+            <button
+              onClick={async () => {
+                for (const c of cells) {
+                  if (c.kind === 'sql') await runCell(c)
+                }
+                pushToast({ level: 'success', text: 'Finished running all SQL cells.' })
+              }}
+              className="px-3 py-1.5 rounded bg-emerald-600 text-white inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5" /> Run All Cells (O094)
+            </button>
             <button
               onClick={() => setCells((p) => [...p, { id: `c-${Date.now()}`, kind: 'sql', content: 'SELECT 1;' }])}
               className="px-3 py-1.5 rounded border dh-border inline-flex items-center gap-1 cursor-pointer"
@@ -220,21 +272,68 @@ export const NotebookTab: React.FC = () => {
           <div className="flex gap-2">
             <input value={rbName} onChange={(e) => setRbName(e.target.value)} className="flex-1 px-2.5 py-1.5 rounded border dh-border dh-surface" />
             <button
+              onClick={() =>
+                setRbDraftSteps((p) => [...p, { id: `st-${Date.now()}`, title: `Step ${p.length + 1}`, kind: 'sql', sql: 'SELECT 1;' }])
+              }
+              className="px-2.5 py-1.5 rounded border dh-border cursor-pointer"
+            >
+              + Add Step
+            </button>
+            <button
               onClick={async () => {
                 const saved = await window.api.collab.saveRunbook({
                   name: rbName,
-                  description: 'SOP Runbook',
-                  steps: [{ id: `st-${Date.now()}`, title: 'Execute & Verify', kind: 'sql', sql: rbSql }]
+                  description: 'Multi-step SOP Runbook',
+                  steps: rbDraftSteps
                 })
                 setRunbooks((p) => [saved, ...p.filter((x) => x.id !== saved.id)])
-                pushToast({ level: 'success', text: `Saved runbook "${saved.name}".` })
+                pushToast({ level: 'success', text: `Saved runbook "${saved.name}" (${saved.steps.length} steps).` })
               }}
               className="px-3 py-1.5 rounded bg-blue-600 text-white cursor-pointer"
             >
               Save Runbook
             </button>
           </div>
-          <textarea value={rbSql} onChange={(e) => setRbSql(e.target.value)} rows={3} className="w-full p-2 rounded border dh-border dh-surface font-mono" />
+          {/* O095: Multi-Step Editor */}
+          <div className="space-y-2">
+            {rbDraftSteps.map((st, idx) => (
+              <div key={st.id} className="p-2.5 rounded border dh-border dh-surface space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full ${
+                      rbStepStatuses[st.id] === 'ok'
+                        ? 'bg-emerald-500'
+                        : rbStepStatuses[st.id] === 'err'
+                          ? 'bg-rose-500'
+                          : 'bg-slate-500/40'
+                    }`}
+                  />
+                  <input
+                    value={st.title}
+                    onChange={(e) => setRbDraftSteps((p) => p.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x)))}
+                    className="flex-1 px-2 py-0.5 dh-input"
+                  />
+                  <select
+                    value={st.kind}
+                    onChange={(e) => setRbDraftSteps((p) => p.map((x, i) => (i === idx ? { ...x, kind: e.target.value as typeof st.kind } : x)))}
+                    className="px-2 py-0.5 dh-input"
+                  >
+                    <option value="check">check</option>
+                    <option value="backup">backup</option>
+                    <option value="sql">sql</option>
+                    <option value="verify">verify</option>
+                  </select>
+                  <button onClick={() => setRbDraftSteps((p) => p.filter((_, i) => i !== idx))} className="text-rose-400 cursor-pointer">×</button>
+                </div>
+                <textarea
+                  value={st.sql ?? ''}
+                  onChange={(e) => setRbDraftSteps((p) => p.map((x, i) => (i === idx ? { ...x, sql: e.target.value } : x)))}
+                  rows={2}
+                  className="w-full p-1.5 rounded border dh-border dh-editor font-mono"
+                />
+              </div>
+            ))}
+          </div>
           <div className="space-y-2">
             {runbooks.map((rb) => (
               <div key={rb.id} className="p-2.5 rounded border dh-border dh-surface flex items-center justify-between">
@@ -243,16 +342,24 @@ export const NotebookTab: React.FC = () => {
                   onClick={async () => {
                     if (!activeConnectionId) return
                     const logs: string[] = []
+                    const nextStatuses: Record<string, 'ok' | 'err'> = {}
                     for (const st of rb.steps) {
                       if (st.sql) {
-                        const r = await window.api.query.execute(activeConnectionId, {
-                          queryId: `rb-${Date.now()}`,
-                          database: activeDatabase || undefined,
-                          sql: st.sql
-                        })
-                        logs.push(`✓ ${st.title}: ${r.rowCount} rows (${r.durationMs}ms)`)
+                        try {
+                          const r = await window.api.query.execute(activeConnectionId, {
+                            queryId: `rb-${Date.now()}`,
+                            database: activeDatabase || undefined,
+                            sql: st.sql
+                          })
+                          nextStatuses[st.id] = 'ok'
+                          logs.push(`✓ [${st.kind}] ${st.title}: ${r.rowCount} rows (${r.durationMs}ms)`)
+                        } catch (err) {
+                          nextStatuses[st.id] = 'err'
+                          logs.push(`✗ [${st.kind}] ${st.title}: ${err instanceof Error ? err.message : String(err)}`)
+                        }
                       }
                     }
+                    setRbStepStatuses(nextStatuses)
                     setRbLog(logs.join('\n'))
                   }}
                   className="px-2.5 py-1 rounded bg-emerald-600 text-white cursor-pointer"

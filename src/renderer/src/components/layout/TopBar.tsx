@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Search,
   Sun,
@@ -22,7 +22,10 @@ import {
   Cloud,
   Wrench,
   Layers,
-  FlaskConical
+  FlaskConical,
+  LayoutGrid,
+  HelpCircle,
+  EyeOff
 } from 'lucide-react'
 import { useWorkbenchStore } from '../../stores/workbench'
 import { t } from '../../lib/i18n'
@@ -40,7 +43,7 @@ const RibbonBtn: React.FC<RibbonBtnProps> = ({ icon, label, onClick, accent, tit
     type="button"
     onClick={onClick}
     title={title || label}
-    className={`h-12 min-w-[56px] px-2.5 flex flex-col items-center justify-center gap-1 rounded-lg transition-colors cursor-pointer ${
+    className={`h-12 min-w-[54px] px-2 flex flex-col items-center justify-center gap-1 rounded-lg transition-colors cursor-pointer shrink-0 ${
       accent
         ? 'text-blue-500 hover:bg-blue-500/12'
         : 'dh-muted hover:text-current hover:bg-slate-500/10'
@@ -53,6 +56,11 @@ const RibbonBtn: React.FC<RibbonBtnProps> = ({ icon, label, onClick, accent, tit
   </button>
 )
 
+/**
+ * O001: Grouped Tools dropdown so the TopBar stays clean and never overflows on narrow screens.
+ * O010: Shortcuts (?) button.
+ * O018: Instant Lock Screen button (Ctrl+Shift+L).
+ */
 export const TopBar: React.FC = () => {
   const {
     connections,
@@ -80,8 +88,22 @@ export const TopBar: React.FC = () => {
     setModal,
     updateSettings,
     connect,
-    pushToast
+    pushToast,
+    triggerLock
   } = useWorkbenchStore()
+
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const toolsRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent): void => {
+      if (toolsRef.current && !toolsRef.current.contains(e.target as Node)) {
+        setToolsOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocClick)
+    return () => document.removeEventListener('mousedown', onDocClick)
+  }, [])
 
   const activeConn = connections.find((c) => c.id === activeConnectionId)
   const activeTab = tabs.find((t) => t.id === activeTabId)
@@ -95,11 +117,16 @@ export const TopBar: React.FC = () => {
     }
   }
 
+  const runTool = (fn: () => void): void => {
+    setToolsOpen(false)
+    fn()
+  }
+
   return (
-    <header className="h-[58px] shrink-0 flex items-center justify-between gap-3 px-3 border-b dh-border dh-surface select-none">
-      {/* Left: Brand + Navicat-inspired Big-Icon Ribbon */}
+    <header className="h-[58px] shrink-0 flex items-center justify-between gap-2 px-3 border-b dh-border dh-surface select-none">
+      {/* Left: Brand + Core Ribbon + Grouped Tools Dropdown (O001) */}
       <div className="flex items-center gap-1 min-w-0">
-        <div className="flex items-center gap-2 pr-3 mr-1 border-r dh-border h-9">
+        <div className="flex items-center gap-2 pr-3 mr-1 border-r dh-border h-9 shrink-0">
           <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white shadow-xs">
             <Database className="w-4 h-4" />
           </div>
@@ -135,7 +162,7 @@ export const TopBar: React.FC = () => {
           }}
         />
 
-        <div className="h-7 w-px mx-1" style={{ backgroundColor: 'var(--dh-border-strong)' }} />
+        <div className="h-7 w-px mx-1 shrink-0" style={{ backgroundColor: 'var(--dh-border-strong)' }} />
 
         <RibbonBtn
           icon={<Share2 className="w-[18px] h-[18px] text-indigo-400" />}
@@ -174,54 +201,120 @@ export const TopBar: React.FC = () => {
             })
           }}
         />
-        <RibbonBtn
-          icon={<Activity className="w-[18px] h-[18px] text-rose-400" />}
-          label={t(settings.locale, 'opsMonitor')}
-          title="Ops Monitoring & Diagnostics (F071-F080)"
-          onClick={() => openOpsTab()}
-        />
-        <RibbonBtn
-          icon={<BarChart3 className="w-[18px] h-[18px] text-cyan-400" />}
-          label={t(settings.locale, 'analytics')}
-          title="Charts, Dashboards, Profiling & Docs (F061-F070)"
-          onClick={() => openAnalyticsTab()}
-        />
-        <RibbonBtn
-          icon={<ShieldCheck className="w-[18px] h-[18px] text-amber-400" />}
-          label="Governance"
-          title="Data Quality, PII Scan, Masking Dump, Schema Bot & GDPR (F151-F160)"
-          onClick={() => openGovernanceTab()}
-        />
-        <RibbonBtn
-          icon={<BookOpen className="w-[18px] h-[18px] text-emerald-400" />}
-          label="Notebook"
-          title="Interactive SQL Notebook, HTML Snapshot & Explain Diff (F181-F194)"
-          onClick={() => openNotebookTab()}
-        />
-        <RibbonBtn
-          icon={<Cloud className="w-[18px] h-[18px] text-sky-400" />}
-          label="Cloud/MCP"
-          title="Docker, K8s, .env Scanner, Mock API & Built-in MCP Server (F161-F200)"
-          onClick={() => openCloudTab()}
-        />
-        <RibbonBtn
-          icon={<Wrench className="w-[18px] h-[18px] text-violet-400" />}
-          label="Pro Studio"
-          title="SQL Refactor, ORM Hydrator, Data Diff, Search DB & Shortest JOIN (F201-F299)"
-          onClick={() => openProTab()}
-        />
-        <RibbonBtn
-          icon={<Layers className="w-[18px] h-[18px] text-pink-400" />}
-          label="Builder"
-          title="Visual Query Builder (F300)"
-          onClick={() => openQueryBuilderTab()}
-        />
-        <RibbonBtn
-          icon={<FlaskConical className="w-[18px] h-[18px] text-emerald-400" />}
-          label="SQL Lab"
-          title="SQL Unit Tests, Finance/Benford, Geo, Broadcast & DBML/LaTeX (F301-F400)"
-          onClick={() => openLabTab()}
-        />
+
+        {/* O001: Grouped Tools Dropdown */}
+        <div className="relative" ref={toolsRef}>
+          <button
+            type="button"
+            onClick={() => setToolsOpen((o) => !o)}
+            className={`h-12 px-2.5 flex flex-col items-center justify-center gap-1 rounded-lg transition-colors cursor-pointer shrink-0 ${
+              toolsOpen ? 'bg-blue-500/15 text-blue-400' : 'dh-muted hover:text-current hover:bg-slate-500/10'
+            }`}
+            title="All Studio Workbenches & Tools"
+          >
+            <LayoutGrid className="w-[18px] h-[18px] text-violet-400" />
+            <span className="text-[10.5px] font-medium leading-none inline-flex items-center gap-0.5">
+              Tools <ChevronDown className="w-2.5 h-2.5" />
+            </span>
+          </button>
+
+          {toolsOpen && (
+            <div className="absolute left-0 top-[52px] z-[70] w-[420px] rounded-xl border dh-border-strong dh-surface shadow-2xl p-3 grid grid-cols-2 gap-3 text-xs">
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase dh-subtle px-2 pb-1">
+                  Monitor & Analytics
+                </div>
+                <button
+                  onClick={() => runTool(() => openOpsTab())}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-slate-500/10 text-left cursor-pointer"
+                >
+                  <Activity className="w-3.5 h-3.5 text-rose-400" />
+                  <div>
+                    <div className="font-medium">{t(settings.locale, 'opsMonitor')}</div>
+                    <div className="text-[10px] dh-subtle">Sessions, QPS, Slow SQL, Bench</div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => runTool(() => openAnalyticsTab())}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-slate-500/10 text-left cursor-pointer"
+                >
+                  <BarChart3 className="w-3.5 h-3.5 text-cyan-400" />
+                  <div>
+                    <div className="font-medium">{t(settings.locale, 'analytics')}</div>
+                    <div className="text-[10px] dh-subtle">Charts, Dashboards, Profiling</div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => runTool(() => openQueryBuilderTab())}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-slate-500/10 text-left cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5 text-pink-400" />
+                  <div>
+                    <div className="font-medium">Visual Query Builder</div>
+                    <div className="text-[10px] dh-subtle">Multi-table JOIN & GROUP BY</div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => runTool(() => openNotebookTab())}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-slate-500/10 text-left cursor-pointer"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
+                  <div>
+                    <div className="font-medium">SQL Notebook & Runbook</div>
+                    <div className="text-[10px] dh-subtle">Multi-cell & Incident SOP</div>
+                  </div>
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase dh-subtle px-2 pb-1">
+                  Engineering & Cloud
+                </div>
+                <button
+                  onClick={() => runTool(() => openGovernanceTab())}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-slate-500/10 text-left cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
+                  <div>
+                    <div className="font-medium">Governance & PII</div>
+                    <div className="text-[10px] dh-subtle">DQ Rules, PII Scan, GDPR</div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => runTool(() => openCloudTab())}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-slate-500/10 text-left cursor-pointer"
+                >
+                  <Cloud className="w-3.5 h-3.5 text-sky-400" />
+                  <div>
+                    <div className="font-medium">Cloud, Docker & MCP</div>
+                    <div className="text-[10px] dh-subtle">Containers, Mock API, MCP</div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => runTool(() => openProTab())}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-slate-500/10 text-left cursor-pointer"
+                >
+                  <Wrench className="w-3.5 h-3.5 text-violet-400" />
+                  <div>
+                    <div className="font-medium">Pro Studio</div>
+                    <div className="text-[10px] dh-subtle">Refactor, Data Diff, Search DB</div>
+                  </div>
+                </button>
+                <button
+                  onClick={() => runTool(() => openLabTab())}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-slate-500/10 text-left cursor-pointer"
+                >
+                  <FlaskConical className="w-3.5 h-3.5 text-emerald-400" />
+                  <div>
+                    <div className="font-medium">SQL Lab (v4)</div>
+                    <div className="text-[10px] dh-subtle">Unit Tests, Sharding, Broadcast</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         <RibbonBtn
           icon={<Boxes className="w-[18px] h-[18px] text-violet-400" />}
           label={t(settings.locale, 'featureHub')}
@@ -237,8 +330,17 @@ export const TopBar: React.FC = () => {
         />
       </div>
 
-      {/* Right: Active Context + Search + Theme + Settings */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Right: Active Context + Search + Lock + Shortcuts + Theme + Settings */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        {settings.presentationMode && (
+          <span
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-violet-500/15 text-violet-400 border border-violet-500/30"
+            title="Presentation Privacy Mode Active (O007)"
+          >
+            <EyeOff className="w-3 h-3" /> Presentation
+          </span>
+        )}
+
         <div className="hidden lg:flex items-center gap-1.5 pr-2 border-r dh-border">
           <div className="relative flex items-center">
             <span
@@ -302,6 +404,24 @@ export const TopBar: React.FC = () => {
         >
           <Search className="w-3 h-3" />
           <kbd className="dh-kbd">Ctrl+K</kbd>
+        </button>
+
+        {/* O018: Instant Lock Screen Button */}
+        <button
+          onClick={() => void triggerLock()}
+          className="h-7 w-7 dh-btn dh-muted hover:text-amber-400"
+          title="Lock Workbench (Ctrl+Shift+L)"
+        >
+          <Lock className="w-3.5 h-3.5" />
+        </button>
+
+        {/* O010: Global Keyboard Shortcuts Card */}
+        <button
+          onClick={() => setModal('shortcuts')}
+          className="h-7 w-7 dh-btn dh-muted hover:text-current"
+          title="Keyboard Shortcuts (?)"
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
         </button>
 
         <button

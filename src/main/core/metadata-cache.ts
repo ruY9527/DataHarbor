@@ -47,6 +47,11 @@ export class MetadataCache {
     this.schemas.set(this.tblKey(connId, ref), schema)
   }
 
+  /** O027: Single-table granular metadata cache invalidation */
+  invalidateTable(connId: string, ref: TableRef): void {
+    this.schemas.delete(this.tblKey(connId, ref))
+  }
+
   invalidateConnection(connId: string): void {
     this.databases.delete(connId)
     for (const key of Array.from(this.objects.keys())) {
@@ -61,11 +66,22 @@ export class MetadataCache {
     const dbs = (this.databases.get(connId) ?? []).map((d) => d.name)
     const objs = this.objects.get(this.objKey(connId, db, schema)) ?? []
     const tables: Record<string, string[]> = {}
+    const foreignKeys: NonNullable<AutocompleteSchema['foreignKeys']> = []
     for (const obj of objs) {
       const ref: TableRef = { database: db, schema: obj.schema ?? schema, table: obj.name }
       const cachedSchema = this.schemas.get(this.tblKey(connId, ref))
       tables[obj.name] = cachedSchema ? cachedSchema.columns.map((c) => c.name) : []
+      if (cachedSchema) {
+        for (const fk of cachedSchema.foreignKeys) {
+          foreignKeys.push({
+            table: obj.name,
+            column: fk.column,
+            refTable: fk.referencedTable,
+            refColumn: fk.referencedColumn
+          })
+        }
+      }
     }
-    return { databases: dbs, tables }
+    return { databases: dbs, tables, foreignKeys }
   }
 }

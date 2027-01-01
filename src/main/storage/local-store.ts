@@ -1338,6 +1338,10 @@ export class LocalStore {
     return { ...rule, id }
   }
 
+  deleteDqRule(id: string): void {
+    this.db.prepare('DELETE FROM dq_rules WHERE id = ?').run(id)
+  }
+
   // ---- F155: Business Glossary ----
   listGlossary(): BusinessMetricTerm[] {
     const rows = this.db.prepare('SELECT * FROM business_glossary ORDER BY name').all() as {

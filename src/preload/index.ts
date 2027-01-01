@@ -22,6 +22,7 @@ import type {
   ExportRequest,
   FavoriteObject,
   FederatedJoinRequest,
+  ImportConflictStrategy,
   ImportRequest,
   MockDataRequest,
   PageRequest,
@@ -30,6 +31,7 @@ import type {
   SavedSnippet,
   ScheduledJob,
   SchemaDiffRequest,
+  ScriptProgressEvent,
   ScriptRunRequest,
   SqlNotebook,
   SqlRunbook,
@@ -61,8 +63,8 @@ const api: DataHarborApi = {
     discoverSshConfig: () => ipcRenderer.invoke(IPC_CHANNELS.CONN_DISCOVER_SSH_CONFIG),
     exportEncryptedBundle: (passphrase: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.CONN_EXPORT_ENCRYPTED_BUNDLE, passphrase),
-    importEncryptedBundle: (passphrase: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.CONN_IMPORT_ENCRYPTED_BUNDLE, passphrase)
+    importEncryptedBundle: (passphrase: string, strategy?: ImportConflictStrategy) =>
+      ipcRenderer.invoke(IPC_CHANNELS.CONN_IMPORT_ENCRYPTED_BUNDLE, passphrase, strategy)
   },
   security: {
     checkDangerousSql: (connectionId: string, sql: string) =>
@@ -92,6 +94,8 @@ const api: DataHarborApi = {
     autocomplete: (connectionId: string, database: string, schema?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.META_AUTOCOMPLETE, connectionId, database, schema),
     invalidate: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.META_INVALIDATE, connectionId),
+    invalidateTable: (connectionId: string, target: TableRef) =>
+      ipcRenderer.invoke(IPC_CHANNELS.META_INVALIDATE_TABLE, connectionId, target),
     globalSearch: (query: string) => ipcRenderer.invoke(IPC_CHANNELS.META_GLOBAL_SEARCH, query),
     listFavorites: () => ipcRenderer.invoke(IPC_CHANNELS.META_FAVORITES_LIST),
     toggleFavorite: (fav: Omit<FavoriteObject, 'id' | 'createdAt'>) =>
@@ -139,6 +143,8 @@ const api: DataHarborApi = {
     openSql: () => ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN_SQL),
     saveSql: (content: string, filePath?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.FILE_SAVE_SQL, content, filePath),
+    saveText: (content: string, defaultName: string, ext?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.FILE_SAVE_TEXT, content, defaultName, ext),
     mountFolder: () => ipcRenderer.invoke(IPC_CHANNELS.FILE_MOUNT_FOLDER),
     listSqlFolder: (dirPath: string) => ipcRenderer.invoke(IPC_CHANNELS.FILE_LIST_SQL_FOLDER, dirPath),
     listSnapshots: (tabId: string) => ipcRenderer.invoke(IPC_CHANNELS.SNAPSHOT_LIST, tabId),
@@ -220,6 +226,7 @@ const api: DataHarborApi = {
     aiSaveConfig: (input: AiConfigInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.TOOLS_AI_SAVE_CONFIG, input),
     aiAssist: (req: AiAssistRequest) => ipcRenderer.invoke(IPC_CHANNELS.TOOLS_AI_ASSIST, req),
+    aiTestConnection: () => ipcRenderer.invoke(IPC_CHANNELS.TOOLS_AI_TEST),
     aiSchemaRag: (connectionId: string, database: string, question: string, schema?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.TOOLS_AI_SCHEMA_RAG, connectionId, database, question, schema),
     httpServerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.TOOLS_HTTP_STATUS),
@@ -265,6 +272,7 @@ const api: DataHarborApi = {
     listDqRules: () => ipcRenderer.invoke(IPC_CHANNELS.GOV_DQ_LIST),
     saveDqRule: (rule: Omit<DataQualityRule, 'id'> & { id?: string }) =>
       ipcRenderer.invoke(IPC_CHANNELS.GOV_DQ_SAVE, rule),
+    deleteDqRule: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.GOV_DQ_DELETE, id),
     runDqChecks: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.GOV_DQ_RUN, connectionId),
     scanPii: (connectionId: string, database: string, schema?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.GOV_PII_SCAN, connectionId, database, schema),
@@ -347,8 +355,13 @@ const api: DataHarborApi = {
       ipcRenderer.invoke(IPC_CHANNELS.PRO_CLIPBOARD_CREATE_TABLE, connectionId, database, tableName, rawText),
     exportSqlitePackage: (connectionId: string, database: string, tables: string[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.PRO_EXPORT_SQLITE_PKG, connectionId, database, tables),
-    importHttpApi: (connectionId: string, database: string, tableName: string, url: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.PRO_IMPORT_HTTP_API, connectionId, database, tableName, url),
+    importHttpApi: (
+      connectionId: string,
+      database: string,
+      tableName: string,
+      url: string,
+      options?: { headers?: Record<string, string>; jsonPath?: string }
+    ) => ipcRenderer.invoke(IPC_CHANNELS.PRO_IMPORT_HTTP_API, connectionId, database, tableName, url, options),
     scanAutoIncOverflow: (connectionId: string, database: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.PRO_AUTOINC_OVERFLOW, connectionId, database),
     generateUtf8mb4Migration: (connectionId: string, database: string) =>
@@ -419,6 +432,15 @@ const api: DataHarborApi = {
     ipcRenderer.on(IPC_CHANNELS.CONN_STATUS_CHANGED, listener)
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.CONN_STATUS_CHANGED, listener)
+    }
+  },
+  onScriptProgress: (callback: (ev: ScriptProgressEvent) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, ev: ScriptProgressEvent): void => {
+      callback(ev)
+    }
+    ipcRenderer.on(IPC_CHANNELS.SCRIPT_PROGRESS, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.SCRIPT_PROGRESS, listener)
     }
   }
 }

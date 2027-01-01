@@ -325,3 +325,29 @@ export function diffSqlTexts(left: string, right: string): { line: number; statu
   }
   return out
 }
+
+/** O033 alias for clipboardLinesToSqlIn */
+export function convertLinesToInClause(raw: string): string {
+  return `IN ${clipboardLinesToSqlIn(raw)}`
+}
+
+/** O045: Format cell value in human-friendly units */
+export function formatCellUnit(
+  val: SqlValue,
+  unit: 'bytes' | 'currency_cents' | 'duration_ms'
+): string {
+  const num = Number(val)
+  if (!Number.isFinite(num)) return String(val ?? '')
+  if (unit === 'bytes') {
+    if (num >= 1024 ** 3) return `${(num / 1024 ** 3).toFixed(2)} GB`
+    if (num >= 1024 ** 2) return `${(num / 1024 ** 2).toFixed(2)} MB`
+    if (num >= 1024) return `${(num / 1024).toFixed(1)} KB`
+    return `${num} B`
+  }
+  if (unit === 'duration_ms') {
+    if (num >= 60000) return `${Math.floor(num / 60000)}m ${((num % 60000) / 1000).toFixed(1)}s`
+    if (num >= 1000) return `${(num / 1000).toFixed(2)}s`
+    return `${num}ms`
+  }
+  return `¥${(num / 100).toFixed(2)}`
+}

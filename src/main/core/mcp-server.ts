@@ -1,5 +1,5 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
-import type { McpServerStatus } from '@shared/types'
+import type { McpCallRecord, McpServerStatus } from '@shared/types'
 import { isReadOnlySql } from '../drivers/base'
 import type { ConnectionManager } from './connection-manager'
 import type { QueryExecutor } from './query-executor'
@@ -62,6 +62,8 @@ const MCP_TOOLS = [
 export class DataHarborMcpServer {
   private server: http.Server | null = null
   private port = 17910
+  private callCount = 0
+  private readonly recentCalls: McpCallRecord[] = []
   private readonly connections: ConnectionManager
   private readonly executor: QueryExecutor
   private readonly store: LocalStore
@@ -72,13 +74,21 @@ export class DataHarborMcpServer {
     this.store = store
   }
 
+  private recordCall(tool: string, summary: string, status: McpCallRecord['status']): void {
+    this.callCount++
+    this.recentCalls.unshift({ tool, summary: summary.slice(0, 120), status, timestamp: Date.now() })
+    if (this.recentCalls.length > 10) this.recentCalls.length = 10
+  }
+
   getStatus(): McpServerStatus {
     return {
       running: Boolean(this.server),
       port: this.port,
       url: this.server ? `http://127.0.0.1:${this.port}/mcp` : undefined,
       readOnlyEnforced: true,
-      toolCount: MCP_TOOLS.length
+      toolCount: MCP_TOOLS.length,
+      callCount: this.callCount,
+      recentCalls: [...this.recentCalls]
     }
   }
 
@@ -173,6 +183,7 @@ export class DataHarborMcpServer {
 
   private async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
     if (name === 'list_connections') {
+      this.recordCall(name, 'list_connections', 'ok')
       return this.store.listConnections().map((c) => ({
         id: c.id,
         name: c.name,
@@ -182,6 +193,7 @@ export class DataHarborMcpServer {
       }))
     }
     if (name === 'list_tables') {
+      this.recordCall(name, `db=${String(args.database ?? '')}`, 'ok')
       return this.connections.listObjects(
         String(args.connectionId ?? ''),
         String(args.database ?? ''),
@@ -189,6 +201,7 @@ export class DataHarborMcpServer {
       )
     }
     if (name === 'describe_table') {
+      this.recordCall(name, `${String(args.database ?? '')}.${String(args.table ?? '')}`, 'ok')
       return this.connections.describeTable(String(args.connectionId ?? ''), {
         database: String(args.database ?? ''),
         schema: args.schema ? String(args.schema) : undefined,
@@ -199,6 +212,7 @@ export class DataHarborMcpServer {
       const connectionId = String(args.connectionId ?? '')
       const sql = String(args.sql ?? '')
       if (!isReadOnlySql(sql)) {
+        this.recordCall(name, `BLOCKED: ${sql}`, 'blocked')
         this.store.recordAuditLog({
           connectionId,
           connectionName: 'MCP Agent',
@@ -210,22 +224,29 @@ export class DataHarborMcpServer {
         throw new Error('Blocked by DataHarbor MCP Safety Guard: only READ-ONLY SQL is allowed.')
       }
       const start = Date.now()
-      const res = await this.executor.execute(connectionId, {
-        queryId: `mcp-${Date.now()}`,
-        sql,
-        database: args.database ? String(args.database) : undefined,
-        limit: Math.min(Number(args.limit ?? 200), 1000)
-      })
-      this.store.recordAuditLog({
-        connectionId,
-        connectionName: 'MCP Agent',
-        action: 'mcp.query',
-        detail: sql.slice(0, 200),
-        status: 'ok',
-        durationMs: Date.now() - start
-      })
-      return { rowCount: res.rowCount, durationMs: res.durationMs, rows: res.rows }
+      try {
+        const res = await this.executor.execute(connectionId, {
+          queryId: `mcp-${Date.now()}`,
+          sql,
+          database: args.database ? String(args.database) : undefined,
+          limit: Math.min(Number(args.limit ?? 200), 1000)
+        })
+        this.recordCall(name, sql, 'ok')
+        this.store.recordAuditLog({
+          connectionId,
+          connectionName: 'MCP Agent',
+          action: 'mcp.query',
+          detail: sql.slice(0, 200),
+          status: 'ok',
+          durationMs: Date.now() - start
+        })
+        return { rowCount: res.rowCount, durationMs: res.durationMs, rows: res.rows }
+      } catch (err) {
+        this.recordCall(name, `ERR: ${sql}`, 'error')
+        throw err
+      }
     }
+    this.recordCall(name, 'unknown tool', 'error')
     throw new Error(`Unknown MCP tool: ${name}`)
   }
 }

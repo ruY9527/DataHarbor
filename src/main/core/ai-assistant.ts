@@ -173,4 +173,49 @@ export class AiAssistantService {
       riskLevel
     }
   }
+
+  /** O087: Lightweight AI provider connectivity probe */
+  async testConnection(): Promise<{ ok: boolean; latencyMs: number; model: string; provider: string; error?: string }> {
+    const config = this.provider.getAiConfig()
+    const apiKey = this.provider.getAiApiKey()
+    const isLocalOllama = config.provider === 'ollama' || /localhost|127\.0\.0\.1/.test(config.baseUrl)
+    if (!apiKey && !isLocalOllama) {
+      return { ok: false, latencyMs: 0, model: config.model, provider: config.provider, error: 'Missing API Key.' }
+    }
+    const start = Date.now()
+    try {
+      const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: config.model,
+          max_tokens: 5,
+          messages: [{ role: 'user', content: 'ping' }]
+        })
+      })
+      const latencyMs = Date.now() - start
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => '')
+        return {
+          ok: false,
+          latencyMs,
+          model: config.model,
+          provider: config.provider,
+          error: `HTTP ${resp.status}: ${text.slice(0, 180)}`
+        }
+      }
+      return { ok: true, latencyMs, model: config.model, provider: config.provider }
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - start,
+        model: config.model,
+        provider: config.provider,
+        error: err instanceof Error ? err.message : String(err)
+      }
+    }
+  }
 }

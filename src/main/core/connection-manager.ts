@@ -21,6 +21,33 @@ export interface ConnectionProvider {
 
 type StatusListener = (status: ConnectionStatusInfo) => void
 
+/** O012: Smart actionable troubleshooting hints for common DB connection errors */
+export function diagnoseConnectionError(rawError: string, dbType?: string): string {
+  const e = rawError.toLowerCase()
+  if (e.includes('econnrefused')) {
+    return `Connection refused. Verify that the ${dbType || 'database'} server is running, listening on the configured host/port, and not blocked by firewall.`
+  }
+  if (e.includes('etimedout') || e.includes('timeout')) {
+    return 'Connection timed out. Check VPN/security group rules, host reachability, or enable SSH Tunnel / Proxy.'
+  }
+  if (e.includes('enotfound') || e.includes('getaddrinfo')) {
+    return 'Hostname could not be resolved via DNS. Double-check the host address or /etc/hosts entry.'
+  }
+  if (e.includes('er_access_denied') || e.includes('28p01') || e.includes('password authentication failed') || e.includes('wrongpass')) {
+    return 'Authentication failed. Verify username, password, allowed client host (e.g. user@%), or MySQL caching_sha2_password plugin.'
+  }
+  if (e.includes('ssl') || e.includes('tls') || e.includes('self signed') || e.includes('certificate')) {
+    return 'TLS/SSL handshake failed. Try toggling SSL mode (require vs verify-full) or providing the CA certificate in the SSL tab.'
+  }
+  if (e.includes('enoent') || e.includes('unable to open database file')) {
+    return 'Local database file path not found or parent directory is not writable.'
+  }
+  if (e.includes('er_bad_db_error') || e.includes('does not exist')) {
+    return 'Specified default database does not exist on the server. Leave Default DB empty to browse all databases.'
+  }
+  return 'Check host, port, credentials, and network/SSH tunnel configuration.'
+}
+
 /**
  * Pure Node.js connection lifecycle manager with SSH tunnel integration,
  * health-check pings, automatic metadata cache invalidation, and status events.
@@ -32,6 +59,8 @@ export class ConnectionManager {
   private readonly provider: ConnectionProvider
   private readonly cache: MetadataCache
   private readonly tunnels: TunnelManager
+  private readonly reconnectTimers = new Map<string, NodeJS.Timeout>()
+  private readonly reconnectAttempts = new Map<string, number>()
   private heartbeatTimer: NodeJS.Timeout | null = null
 
   constructor(provider: ConnectionProvider, cache: MetadataCache, tunnels: TunnelManager) {
@@ -71,22 +100,65 @@ export class ConnectionManager {
     for (const [id, driver] of this.drivers.entries()) {
       try {
         const res = await driver.ping()
+        this.reconnectAttempts.delete(id)
         this.emitStatus({
           connectionId: id,
           connected: true,
           version: res.version,
           latencyMs: res.latencyMs,
+          reconnecting: false,
           updatedAt: Date.now()
         })
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        const cfg = this.provider.getConnection(id)
         this.emitStatus({
           connectionId: id,
           connected: false,
-          lastError: err instanceof Error ? err.message : String(err),
+          lastError: msg,
+          troubleshootingHint: diagnoseConnectionError(msg, cfg?.dbType),
+          reconnecting: true,
           updatedAt: Date.now()
         })
+        this.scheduleReconnect(id)
       }
     }
+  }
+
+  /** O013: Exponential backoff auto-reconnect (2s -> 4s -> 8s) on heartbeat drop */
+  private scheduleReconnect(connectionId: string): void {
+    if (this.reconnectTimers.has(connectionId)) return
+    const attempt = (this.reconnectAttempts.get(connectionId) ?? 0) + 1
+    if (attempt > 3) {
+      this.reconnectAttempts.delete(connectionId)
+      const prev = this.statuses.get(connectionId)
+      if (prev) this.emitStatus({ ...prev, reconnecting: false, updatedAt: Date.now() })
+      return
+    }
+    this.reconnectAttempts.set(connectionId, attempt)
+    const delayMs = 2000 * Math.pow(2, attempt - 1) // 2s, 4s, 8s
+    const timer = setTimeout(() => {
+      this.reconnectTimers.delete(connectionId)
+      void this.connect(connectionId).catch(() => {
+        this.scheduleReconnect(connectionId)
+      })
+    }, delayMs)
+    timer.unref()
+    this.reconnectTimers.set(connectionId, timer)
+  }
+
+  private cancelReconnect(connectionId: string): void {
+    const t = this.reconnectTimers.get(connectionId)
+    if (t) {
+      clearTimeout(t)
+      this.reconnectTimers.delete(connectionId)
+    }
+    this.reconnectAttempts.delete(connectionId)
+  }
+
+  /** O027: Granular single-table cache invalidation */
+  invalidateTable(connectionId: string, target: TableRef): void {
+    this.cache.invalidateTable(connectionId, target)
   }
 
   getStatuses(): ConnectionStatusInfo[] {
@@ -214,10 +286,13 @@ export class ConnectionManager {
     } catch (err) {
       await driver.disconnect().catch(() => undefined)
       await this.tunnels.closeTunnel(connectionId).catch(() => undefined)
+      const msg = err instanceof Error ? err.message : String(err)
       const status: ConnectionStatusInfo = {
         connectionId,
         connected: false,
-        lastError: err instanceof Error ? err.message : String(err),
+        lastError: msg,
+        troubleshootingHint: diagnoseConnectionError(msg, config.dbType),
+        reconnecting: false,
         updatedAt: Date.now()
       }
       this.emitStatus(status)
@@ -226,6 +301,7 @@ export class ConnectionManager {
   }
 
   async disconnect(connectionId: string): Promise<void> {
+    this.cancelReconnect(connectionId)
     const existing = this.drivers.get(connectionId)
     this.drivers.delete(connectionId)
     this.cache.invalidateConnection(connectionId)

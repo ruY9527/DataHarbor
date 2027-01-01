@@ -459,6 +459,38 @@ export function parseDdlToErGraph(ddlText: string): {
   return { tables, edges }
 }
 
+/** O044: Export rows to LaTeX table alias */
+export function exportRowsToLatex(columns: string[], rows: Record<string, SqlValue>[]): string {
+  return rowsToLatexTable(columns, rows)
+}
+
+/** O044: Export rows to Jira markup table alias */
+export function exportRowsToJira(columns: string[], rows: Record<string, SqlValue>[]): string {
+  return rowsToMarkupTable(columns, rows, 'jira')
+}
+
+/** O068: Generate DBML from ER graph tables and foreign keys */
+export function generateDbml(
+  tables: {
+    name: string
+    columns: { name: string; dataType: string; isPk?: boolean }[]
+    fks: { col: string; refTable: string; refCol: string }[]
+  }[]
+): string {
+  const blocks: string[] = []
+  const refs: string[] = []
+  for (const t of tables) {
+    const cols = t.columns
+      .map((c) => `  ${c.name} ${c.dataType.replace(/\s+/g, '_')}${c.isPk ? ' [pk]' : ''}`)
+      .join('\n')
+    blocks.push(`Table ${t.name} {\n${cols}\n}`)
+    for (const fk of t.fks) {
+      refs.push(`Ref: ${t.name}.${fk.col} > ${fk.refTable}.${fk.refCol}`)
+    }
+  }
+  return [...blocks, '', ...refs].join('\n\n')
+}
+
 /** F400: Generate runnable Python Pandas / Polars analysis scaffold */
 export function generatePythonAnalysisScaffold(sql: string, lib: 'pandas' | 'polars'): string {
   const cleanSql = sql.trim()

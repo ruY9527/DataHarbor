@@ -11,6 +11,7 @@ import type {
   SqlSecurityFinding
 } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
+import { TableSelect } from '../common/TableSelect'
 
 type GovSection = 'pii' | 'schema_lint' | 'dq' | 'lineage' | 'glossary' | 'archive' | 'security' | 'gdpr' | 'approval'
 
@@ -18,7 +19,7 @@ type GovSection = 'pii' | 'schema_lint' | 'dq' | 'lineage' | 'glossary' | 'archi
  * F151-F160: Data Governance, Compliance, PII Classification, Masking Dump & GDPR Tab.
  */
 export const GovernanceTab: React.FC = () => {
-  const { activeConnectionId, activeDatabase, pushToast } = useWorkbenchStore()
+  const { activeConnectionId, activeDatabase, settings, updateSettings, openSqlTab, pushToast } = useWorkbenchStore()
   const [section, setSection] = useState<GovSection>('pii')
   const [pii, setPii] = useState<PiiScanFinding[]>([])
   const [schemaFindings, setSchemaFindings] = useState<SchemaLintFinding[]>([])
@@ -111,6 +112,32 @@ export const GovernanceTab: React.FC = () => {
               >
                 Export Masked Production Dump (F153)
               </button>
+              {/* O091: One-click import PII findings into ResultGrid masking rules */}
+              {pii.length > 0 && (
+                <button
+                  onClick={async () => {
+                    const existing = settings.maskingRules ?? []
+                    const existingPatterns = new Set(existing.map((r) => r.columnPattern.toLowerCase()))
+                    const added = pii
+                      .filter((f) => !existingPatterns.has(f.column.toLowerCase()))
+                      .map((f, idx) => ({
+                        id: `pii-${Date.now()}-${idx}`,
+                        name: `PII: ${f.column}`,
+                        columnPattern: f.column,
+                        strategy: (f.category === 'email' ? 'email' : f.category === 'phone' ? 'phone' : 'partial') as
+                          | 'email'
+                          | 'phone'
+                          | 'partial',
+                        enabled: true
+                      }))
+                    await updateSettings({ maskingRules: [...existing, ...added] })
+                    pushToast({ level: 'success', text: `Applied ${added.length} PII columns as active ResultGrid masking rules (O091).` })
+                  }}
+                  className="px-3 py-1.5 rounded bg-amber-600 text-white cursor-pointer"
+                >
+                  Apply as Masking Rules ({pii.length})
+                </button>
+              )}
             </div>
             <table className="w-full border-collapse text-left">
               <thead>
@@ -163,7 +190,7 @@ export const GovernanceTab: React.FC = () => {
               <div className="font-semibold">Create Data Quality Assertion Rule</div>
               <div className="flex gap-2 flex-wrap">
                 <input value={dqName} onChange={(e) => setDqName(e.target.value)} placeholder="Rule name" className="px-2 py-1 rounded border dh-border dh-editor w-40" />
-                <input value={dqTable} onChange={(e) => setDqTable(e.target.value)} placeholder="Table" className="px-2 py-1 rounded border dh-border dh-editor w-32" />
+                <TableSelect value={dqTable} onChange={setDqTable} placeholder="Table" className="px-2 py-1 rounded border dh-border dh-editor w-36 text-xs" />
                 <input value={dqCol} onChange={(e) => setDqCol(e.target.value)} placeholder="Column (optional)" className="px-2 py-1 rounded border dh-border dh-editor w-32" />
                 <select value={dqType} onChange={(e) => setDqType(e.target.value as import('@shared/types').DataQualityRule['ruleType'])} className="px-2 py-1 rounded border dh-border dh-editor">
                   <option value="row_count_min">Min Row Count</option>
@@ -193,8 +220,36 @@ export const GovernanceTab: React.FC = () => {
                   Add Rule
                 </button>
               </div>
+              {/* O092: Single DQ rule toggle & delete */}
               {dqRules.length > 0 && (
-                <div className="text-[11px] dh-muted">Configured rules: {dqRules.length}</div>
+                <div className="space-y-1 pt-2 border-t dh-border">
+                  {dqRules.map((rule) => (
+                    <div key={rule.id} className="flex items-center justify-between text-[11px] py-0.5">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={rule.enabled}
+                          onChange={async (e) => {
+                            const updated = await window.api.governance.saveDqRule({ ...rule, enabled: e.target.checked })
+                            setDqRules((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
+                          }}
+                        />
+                        <span className={rule.enabled ? '' : 'line-through dh-subtle'}>
+                          <strong>{rule.name}</strong> ({rule.table}{rule.column ? `.${rule.column}` : ''} · {rule.ruleType} ≥ {rule.threshold})
+                        </span>
+                      </label>
+                      <button
+                        onClick={async () => {
+                          await window.api.governance.deleteDqRule(rule.id)
+                          setDqRules((prev) => prev.filter((r) => r.id !== rule.id))
+                        }}
+                        className="text-rose-400 hover:underline cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
             <button
@@ -278,8 +333,16 @@ export const GovernanceTab: React.FC = () => {
               </button>
             </div>
             {glossary.map((g) => (
-              <div key={g.id} className="p-2.5 rounded border dh-border dh-surface">
-                <strong>{g.name}</strong> <code className="ml-2 font-mono dh-muted">{g.sqlExpression}</code>
+              <div key={g.id} className="p-2.5 rounded border dh-border dh-surface flex items-center justify-between gap-2">
+                <div>
+                  <strong>{g.name}</strong> <code className="ml-2 font-mono dh-muted">{g.sqlExpression}</code>
+                </div>
+                <button
+                  onClick={() => openSqlTab(activeConnectionId, activeDatabase, `SELECT ${g.sqlExpression} AS ${g.name.replace(/\W+/g, '_')};`, `${g.name}.sql`)}
+                  className="px-2 py-0.5 rounded bg-blue-600 text-white shrink-0 cursor-pointer"
+                >
+                  Insert SQL (O093)
+                </button>
               </div>
             ))}
           </div>

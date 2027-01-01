@@ -286,7 +286,7 @@ export class ProToolsService {
     }))
   }
 
-  /** F241: Create table & insert directly from pasted TSV/CSV clipboard text */
+  /** F241 + O058: Create table & insert from pasted TSV/CSV with automatic SQL column type inference */
   async clipboardCreateTable(
     connectionId: string,
     database: string,
@@ -300,14 +300,34 @@ export class ProToolsService {
     if (lines.length < 2) throw new Error('Clipboard must contain a header row and at least 1 data row.')
     const delim = lines[0].includes('\t') ? '\t' : ','
     const headers = lines[0].split(delim).map((h, i) => h.trim().replace(/[^a-zA-Z0-9_]/g, '_') || `col_${i + 1}`)
+    const dataRows = lines.slice(1).map((l) => l.split(delim).map((c) => c.trim()))
+    const inferColType = (colIdx: number): string => {
+      const sample = dataRows
+        .slice(0, 100)
+        .map((r) => r[colIdx] ?? '')
+        .filter((v) => v !== '' && v.toLowerCase() !== 'null')
+      if (sample.length === 0) return 'VARCHAR(255)'
+      if (sample.every((v) => /^(true|false)$/i.test(v))) return 'BOOLEAN'
+      if (sample.every((v) => /^-?\d+$/.test(v))) return 'BIGINT'
+      if (sample.every((v) => /^-?\d+(\.\d+)?$/.test(v))) return 'DECIMAL(18,4)'
+      if (sample.every((v) => /^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?/.test(v))) return 'TIMESTAMP'
+      return 'VARCHAR(255)'
+    }
     const tbl = qualifyTable({ database, table: tableName }, driver.type)
-    const colDefs = headers.map((h) => `${quoteIdent(h, driver.type)} VARCHAR(255)`).join(', ')
+    const colDefs = headers.map((h, i) => `${quoteIdent(h, driver.type)} ${inferColType(i)}`).join(', ')
     const ddl = `CREATE TABLE ${tbl} (${colDefs});`
     const colList = headers.map((h) => quoteIdent(h, driver.type)).join(', ')
     const stmts: string[] = [ddl]
-    for (let i = 1; i < lines.length; i++) {
-      const cells = lines[i].split(delim)
-      const vals = headers.map((_, idx) => formatSqlLiteral(cells[idx]?.trim() ?? null)).join(', ')
+    for (const cells of dataRows) {
+      const vals = headers
+        .map((_, idx) => {
+          const raw = cells[idx]
+          if (raw === undefined || raw === '' || raw.toLowerCase() === 'null') return 'NULL'
+          if (/^-?\d+(\.\d+)?$/.test(raw)) return raw
+          if (/^(true|false)$/i.test(raw)) return raw.toLowerCase() === 'true' ? '1' : '0'
+          return formatSqlLiteral(raw)
+        })
+        .join(', ')
       stmts.push(`INSERT INTO ${tbl} (${colList}) VALUES (${vals});`)
     }
     await driver.executeInTransaction(stmts, database)
@@ -347,25 +367,38 @@ export class ProToolsService {
     return { filePath, tablesExported }
   }
 
-  /** F247: Fetch HTTP JSON API array and create/populate DB table */
+  /** F247 + O059: Fetch HTTP JSON API array (with custom headers & dot JSONPath) and populate DB table */
   async importHttpApi(
     connectionId: string,
     database: string,
     tableName: string,
-    url: string
+    url: string,
+    options?: { headers?: Record<string, string>; jsonPath?: string }
   ): Promise<{ rowsInserted: number; ddl: string }> {
     const cfg = this.connections.getConfig(connectionId)
     if (cfg.readOnly) throw new Error('Blocked: Connection is Read-Only.')
     if (!/^https?:\/\//i.test(url)) throw new Error('URL must start with http:// or https://')
-    const resp = await fetch(url)
+    const resp = await fetch(url, { headers: options?.headers })
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-    const parsed = (await resp.json()) as { data?: unknown } | unknown[]
+    let root: unknown = await resp.json()
+    if (options?.jsonPath?.trim()) {
+      for (const seg of options.jsonPath.trim().split('.').filter(Boolean)) {
+        if (root && typeof root === 'object') {
+          root = (root as Record<string, unknown>)[seg]
+        } else {
+          root = undefined
+          break
+        }
+      }
+    }
     const arr = (
-      Array.isArray(parsed)
-        ? parsed
-        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { data?: unknown }).data)
-          ? (parsed as { data: unknown[] }).data
-          : [parsed]
+      Array.isArray(root)
+        ? root
+        : root && typeof root === 'object' && Array.isArray((root as { data?: unknown }).data)
+          ? (root as { data: unknown[] }).data
+          : root !== undefined && root !== null
+            ? [root]
+            : []
     ) as Record<string, unknown>[]
     if (arr.length === 0) throw new Error('API returned empty array.')
     const cols = Array.from(new Set(arr.slice(0, 50).flatMap((r) => Object.keys(r))))

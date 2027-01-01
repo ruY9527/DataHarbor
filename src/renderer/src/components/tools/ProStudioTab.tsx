@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { Wrench, Search, Database, Code2, FileDiff, Sparkles } from 'lucide-react'
 import type { AutoIncOverflowItem, DbDataSearchMatch, VirtualFkCandidate } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
+import { TableSelect } from '../common/TableSelect'
 import {
   clipboardLinesToSqlIn,
   commaJoinToInnerJoin,
@@ -23,7 +24,7 @@ type ProSection = 'refactor' | 'devtools' | 'dataops' | 'search_join'
  * F201-F299: Pure Features Pro Studio (100% closed-loop interactive workbench).
  */
 export const ProStudioTab: React.FC = () => {
-  const { activeConnectionId, activeDatabase, openSqlTab, pushToast } = useWorkbenchStore()
+  const { activeConnectionId, activeDatabase, openSqlTab, openTableTab, pushToast } = useWorkbenchStore()
   const [section, setSection] = useState<ProSection>('refactor')
 
   // Refactor & DevTools state
@@ -45,6 +46,8 @@ export const ProStudioTab: React.FC = () => {
   const [clipTableName, setClipTableName] = useState('pasted_table')
   const [clipRaw, setClipRaw] = useState('id,name,score\n1,Alice,95\n2,Bob,88')
   const [apiUrl, setApiUrl] = useState('https://jsonplaceholder.typicode.com/users')
+  const [apiAuthHeader, setApiAuthHeader] = useState('')
+  const [apiJsonPath, setApiJsonPath] = useState('')
   const [dataOpOut, setDataOpOut] = useState('')
 
   // Search DB / Shortest JOIN / Overflow / Snapshots
@@ -247,7 +250,7 @@ export const ProStudioTab: React.FC = () => {
             <div className="p-3 rounded-lg border dh-border dh-surface space-y-2">
               <div className="font-semibold">F221 Clone, F222 Truncate, F229 Sample, F232 Dedup &amp; F234 Clean</div>
               <div className="flex gap-2 flex-wrap">
-                <input value={targetTable} onChange={(e) => setTargetTable(e.target.value)} placeholder="Table name" className="px-2 py-1 rounded border dh-border dh-editor w-36" />
+                <TableSelect value={targetTable} onChange={setTargetTable} placeholder="Table name" className="px-2 py-1 rounded border dh-border dh-editor w-40 text-xs" />
                 <input value={cloneName} onChange={(e) => setCloneName(e.target.value)} placeholder="Clone target name" className="px-2 py-1 rounded border dh-border dh-editor w-36" />
                 <input value={dupKeys} onChange={(e) => setDupKeys(e.target.value)} placeholder="Key cols (csv)" className="px-2 py-1 rounded border dh-border dh-editor w-32" />
                 <input value={pkCol} onChange={(e) => setPkCol(e.target.value)} placeholder="PK col" className="px-2 py-1 rounded border dh-border dh-editor w-20" />
@@ -326,15 +329,26 @@ export const ProStudioTab: React.FC = () => {
                 </button>
               </div>
 
-              {/* F247 HTTP JSON API -> Table */}
+              {/* F247 + O059: HTTP JSON API -> Table with Custom Authorization Header & JSONPath */}
               <div className="p-3 rounded-lg border dh-border dh-surface space-y-2">
-                <div className="font-semibold">F247: HTTP JSON API → Table</div>
-                <input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} className="w-full px-2 py-1 rounded border dh-border dh-editor font-mono" />
+                <div className="font-semibold">F247/O059: HTTP JSON API → Table</div>
+                <input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api.example.com/items" className="w-full px-2 py-1 rounded border dh-border dh-editor font-mono" />
+                <div className="grid grid-cols-2 gap-2">
+                  <input value={apiAuthHeader} onChange={(e) => setApiAuthHeader(e.target.value)} placeholder="Authorization: Bearer ... (opt)" className="px-2 py-1 rounded border dh-border dh-editor font-mono text-[11px]" />
+                  <input value={apiJsonPath} onChange={(e) => setApiJsonPath(e.target.value)} placeholder="JSONPath e.g. data.items (opt)" className="px-2 py-1 rounded border dh-border dh-editor font-mono text-[11px]" />
+                </div>
                 <button
                   onClick={async () => {
                     if (!requireDb()) return
                     try {
-                      const res = await window.api.pro.importHttpApi(activeConnectionId!, activeDatabase, 'api_import', apiUrl)
+                      const headers = apiAuthHeader.trim() ? { Authorization: apiAuthHeader.trim() } : undefined
+                      const res = await window.api.pro.importHttpApi(
+                        activeConnectionId!,
+                        activeDatabase,
+                        'api_import',
+                        apiUrl,
+                        { headers, jsonPath: apiJsonPath.trim() || undefined }
+                      )
                       setDataOpOut(`${res.ddl}\n-- Imported ${res.rowsInserted} rows`)
                       pushToast({ level: 'success', text: `Imported ${res.rowsInserted} rows from API.` })
                     } catch (err) {
@@ -370,21 +384,37 @@ export const ProStudioTab: React.FC = () => {
                   Search Entire DB
                 </button>
               </div>
+              {/* O099: Click match -> jump directly to table grid with pre-filled WHERE filter */}
               {searchMatches.map((m, i) => (
-                <div key={i} className="p-2 rounded border dh-border text-[11px]">
-                  <strong>{m.table}.{m.column}</strong> ({m.matchCount} matches) — <code>{JSON.stringify(m.sampleRows[0])}</code>
+                <div
+                  key={i}
+                  onClick={() => {
+                    const safeKw = searchKeyword.replace(/'/g, "''")
+                    void openTableTab(
+                      activeConnectionId!,
+                      { database: activeDatabase, table: m.table },
+                      `${m.column} LIKE '%${safeKw}%'`
+                    )
+                  }}
+                  className="p-2 rounded border dh-border text-[11px] hover:bg-blue-500/10 hover:border-blue-500/40 cursor-pointer flex items-center justify-between gap-2"
+                  title="Click to open table filtered to these matches (O099)"
+                >
+                  <span className="truncate">
+                    <strong>{m.table}.{m.column}</strong> ({m.matchCount} matches) — <code>{JSON.stringify(m.sampleRows[0])}</code>
+                  </span>
+                  <span className="text-blue-400 shrink-0">Open Filtered →</span>
                 </div>
               ))}
             </div>
 
-            {/* F295 Virtual FKs & F298 Shortest JOIN Path */}
+            {/* F295 Virtual FKs & F298/O100 Shortest JOIN Path with TableSelect + 1-click Open SQL */}
             <div className="p-3 rounded-lg border dh-border dh-surface space-y-2">
               <div className="font-semibold inline-flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> F295 Virtual FKs &amp; F298 Shortest JOIN Path Finder
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> F295 Virtual FKs &amp; F298/O100 Shortest JOIN Path Finder
               </div>
               <div className="flex gap-2 flex-wrap">
-                <input value={joinFrom} onChange={(e) => setJoinFrom(e.target.value)} placeholder="From table" className="px-2 py-1 rounded border dh-border dh-editor w-36" />
-                <input value={joinTo} onChange={(e) => setJoinTo(e.target.value)} placeholder="To table" className="px-2 py-1 rounded border dh-border dh-editor w-36" />
+                <TableSelect value={joinFrom} onChange={setJoinFrom} placeholder="From table" className="px-2 py-1 rounded border dh-border dh-editor w-40 text-xs" />
+                <TableSelect value={joinTo} onChange={setJoinTo} placeholder="To table" className="px-2 py-1 rounded border dh-border dh-editor w-40 text-xs" />
                 <button
                   onClick={async () => {
                     if (!requireDb() || !joinFrom || !joinTo) return
@@ -409,7 +439,17 @@ export const ProStudioTab: React.FC = () => {
                   Infer Virtual FKs
                 </button>
               </div>
-              {joinOut && <pre className="p-2 rounded bg-black/25 font-mono text-[11px]">{joinOut}</pre>}
+              {joinOut && (
+                <div className="space-y-1">
+                  <pre className="p-2 rounded bg-black/25 font-mono text-[11px]">{joinOut}</pre>
+                  <button
+                    onClick={() => openSqlTab(activeConnectionId, activeDatabase, joinOut, `join_${joinFrom}_${joinTo}.sql`)}
+                    className="text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Open JOIN in SQL Editor →
+                  </button>
+                </div>
+              )}
               {virtualFks.length > 0 && (
                 <div className="text-[11px] dh-muted">
                   Inferred {virtualFks.length} virtual FKs: {virtualFks.slice(0, 6).map((v) => `${v.sourceTable}.${v.sourceColumn}→${v.targetTable}`).join(', ')}
@@ -461,13 +501,25 @@ export const ProStudioTab: React.FC = () => {
                 Generate Daily Markdown Report (F289)
               </button>
             </div>
+            {/* O077: Color-coded Auto-Inc Overflow Progress Bars */}
             {overflows.length > 0 && (
-              <div className="p-2.5 rounded border dh-border dh-surface text-[11px] space-y-1">
-                {overflows.map((o) => (
-                  <div key={`${o.table}.${o.column}`}>
-                    <strong>{o.table}.{o.column}</strong> ({o.dataType}): {o.currentValue} / {o.maxValue} ({o.usedPct}%)
-                  </div>
-                ))}
+              <div className="p-3 rounded border dh-border dh-surface text-[11px] space-y-2">
+                <div className="font-semibold">Auto-Increment Capacity Warnings (O077)</div>
+                {overflows.map((o) => {
+                  const colorCls =
+                    o.usedPct > 75 ? 'bg-rose-500' : o.usedPct >= 50 ? 'bg-amber-500' : 'bg-emerald-500'
+                  return (
+                    <div key={`${o.table}.${o.column}`} className="space-y-0.5">
+                      <div className="flex justify-between">
+                        <span><strong>{o.table}.{o.column}</strong> ({o.dataType})</span>
+                        <span className="font-mono">{o.currentValue.toLocaleString()} / {o.maxValue.toLocaleString()} ({o.usedPct}%)</span>
+                      </div>
+                      <div className="w-full h-1.5 rounded bg-slate-800 overflow-hidden">
+                        <div className={`h-full ${colorCls}`} style={{ width: `${Math.min(100, Math.max(2, o.usedPct))}%` }} />
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             )}
             {dailyReport && <pre className="p-3 rounded border dh-border dh-surface font-mono text-[11px] whitespace-pre-wrap">{dailyReport}</pre>}

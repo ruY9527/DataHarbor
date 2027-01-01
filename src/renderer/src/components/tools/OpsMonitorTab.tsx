@@ -8,6 +8,7 @@ import type {
   LockWaitNode,
   PerformanceMetricsSnapshot,
   ReplicationStatus,
+  ServerVariableDiff,
   ServerVariableItem,
   SlowQueryDigest,
   TableBloatInfo
@@ -30,28 +31,36 @@ type OpsSection =
  * F071-F080: Complete Ops Monitoring, Diagnostics & Performance Tuning Tab.
  */
 export const OpsMonitorTab: React.FC = () => {
-  const { activeConnectionId, activeDatabase, connections, pushToast } = useWorkbenchStore()
+  const { activeConnectionId, activeDatabase, connections, openSqlTab, openAiWithContext, pushToast } = useWorkbenchStore()
   const [section, setSection] = useState<OpsSection>('sessions')
   const [loading, setLoading] = useState(false)
 
   const [sessions, setSessions] = useState<ActiveSessionInfo[]>([])
   const [metrics, setMetrics] = useState<PerformanceMetricsSnapshot | null>(null)
+  const [metricsHistory, setMetricsHistory] = useState<PerformanceMetricsSnapshot[]>([])
+  const [liveSample, setLiveSample] = useState(false)
   const [slows, setSlows] = useState<SlowQueryDigest[]>([])
   const [locks, setLocks] = useState<LockWaitNode[]>([])
   const [indexIssues, setIndexIssues] = useState<IndexHealthIssue[]>([])
   const [bloatList, setBloatList] = useState<TableBloatInfo[]>([])
   const [vars, setVars] = useState<ServerVariableItem[]>([])
+  const [varDiffs, setVarDiffs] = useState<ServerVariableDiff[]>([])
   const [varSearch, setVarSearch] = useState('')
   const [diffTargetConnId, setDiffTargetConnId] = useState('')
   const [alignSql, setAlignSql] = useState('')
   const [users, setUsers] = useState<DbUserPrivilege[]>([])
+  const [grantUser, setGrantUser] = useState('')
+  const [grantAction, setGrantAction] = useState<'GRANT' | 'REVOKE'>('GRANT')
+  const [grantPrivs, setGrantPrivs] = useState<string[]>(['SELECT'])
+  const [grantTarget, setGrantTarget] = useState('*.*')
   const [replication, setReplication] = useState<ReplicationStatus | null>(null)
 
-  // F080 Benchmark state
+  // F080 + O075 Benchmark state + A/B Baseline
   const [benchSql, setBenchSql] = useState('SELECT 1;')
   const [benchConcurrency, setBenchConcurrency] = useState(4)
   const [benchIterations, setBenchIterations] = useState(10)
   const [benchResult, setBenchResult] = useState<BenchmarkResult | null>(null)
+  const [benchBaseline, setBenchBaseline] = useState<BenchmarkResult | null>(null)
 
   const activeConn = connections.find((c) => c.id === activeConnectionId)
 
@@ -60,7 +69,11 @@ export const OpsMonitorTab: React.FC = () => {
     setLoading(true)
     try {
       if (section === 'sessions') setSessions(await window.api.ops.listSessions(activeConnectionId))
-      else if (section === 'metrics') setMetrics(await window.api.ops.metrics(activeConnectionId))
+      else if (section === 'metrics') {
+        const m = await window.api.ops.metrics(activeConnectionId)
+        setMetrics(m)
+        setMetricsHistory((prev) => [...prev.slice(-29), m])
+      }
       else if (section === 'slow') setSlows(await window.api.ops.slowQueries(activeConnectionId))
       else if (section === 'locks') setLocks(await window.api.ops.locks(activeConnectionId))
       else if (section === 'indexes' && activeDatabase)
@@ -80,7 +93,16 @@ export const OpsMonitorTab: React.FC = () => {
 
   useEffect(() => {
     if (section !== 'benchmark') void loadSection()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section, activeConnectionId, activeDatabase])
+
+  // O071: 3s auto-sampling live trend chart
+  useEffect(() => {
+    if (!liveSample || section !== 'metrics' || !activeConnectionId) return
+    const timer = setInterval(() => void loadSection(), 3000)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveSample, section, activeConnectionId])
 
   const runBench = async (): Promise<void> => {
     if (!activeConnectionId) return
@@ -168,14 +190,30 @@ export const OpsMonitorTab: React.FC = () => {
               </thead>
               <tbody>
                 {sessions.map((s) => (
-                  <tr key={s.id} className="border-b dh-border hover:bg-slate-500/5">
+                  <tr
+                    key={s.id}
+                    className={`border-b dh-border hover:bg-slate-500/5 ${
+                      s.timeSeconds > 5 ? 'bg-rose-500/15 text-rose-300' : ''
+                    }`}
+                  >
                     <td className="py-1.5 px-2 font-mono">{s.id}</td>
                     <td className="py-1.5 px-2">{s.user}</td>
                     <td className="py-1.5 px-2">{s.database}</td>
-                    <td className="py-1.5 px-2">{s.timeSeconds}</td>
+                    <td className={`py-1.5 px-2 font-mono ${s.timeSeconds > 5 ? 'text-rose-400 font-bold' : ''}`}>
+                      {s.timeSeconds}s
+                    </td>
                     <td className="py-1.5 px-2">{s.state}</td>
-                    <td className="py-1.5 px-2 font-mono max-w-[360px] truncate">{s.sql}</td>
-                    <td className="py-1.5 px-2">
+                    <td className="py-1.5 px-2 font-mono max-w-[340px] truncate">{s.sql}</td>
+                    <td className="py-1.5 px-2 flex items-center gap-2">
+                      {s.sql && (
+                        <button
+                          onClick={() => openSqlTab(activeConnectionId, s.database || activeDatabase, `EXPLAIN ${s.sql}`, `Explain PID ${s.id}`)}
+                          className="text-blue-400 hover:underline cursor-pointer"
+                          title="Open EXPLAIN in SQL tab (O072)"
+                        >
+                          EXPLAIN
+                        </button>
+                      )}
                       <button
                         onClick={async () => {
                           await window.api.ops.killSession(activeConnectionId, s.id)
@@ -193,36 +231,89 @@ export const OpsMonitorTab: React.FC = () => {
             </table>
           )}
 
+          {/* O071: Live 3s Auto-Sampling Rolling Trend Sparkline */}
           {section === 'metrics' && metrics && (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-              {[
-                { label: 'Active Connections', val: metrics.activeConnections },
-                { label: 'QPS', val: metrics.qps },
-                { label: 'TPS', val: metrics.tps },
-                { label: 'Buffer Hit Ratio', val: `${metrics.bufferHitRatio}%` },
-                { label: 'Lock Waits', val: metrics.lockWaits },
-                { label: 'Uptime (s)', val: metrics.uptimeSeconds }
-              ].map((card) => (
-                <div key={card.label} className="p-3 rounded-lg border dh-border dh-surface">
-                  <div className="dh-muted text-[11px]">{card.label}</div>
-                  <div className="text-xl font-semibold mt-1">{card.val}</div>
-                </div>
-              ))}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="dh-muted">Samples collected: {metricsHistory.length}/30</span>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input type="checkbox" checked={liveSample} onChange={(e) => setLiveSample(e.target.checked)} />
+                  <span>Live 3s Auto-Sampling (O071)</span>
+                </label>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                {[
+                  { label: 'Active Connections', val: metrics.activeConnections },
+                  { label: 'QPS', val: metrics.qps },
+                  { label: 'TPS', val: metrics.tps },
+                  { label: 'Buffer Hit Ratio', val: `${metrics.bufferHitRatio}%` },
+                  { label: 'Lock Waits', val: metrics.lockWaits },
+                  { label: 'Uptime (s)', val: metrics.uptimeSeconds }
+                ].map((card) => (
+                  <div key={card.label} className="p-3 rounded-lg border dh-border dh-surface">
+                    <div className="dh-muted text-[11px]">{card.label}</div>
+                    <div className="text-xl font-semibold mt-1">{card.val}</div>
+                  </div>
+                ))}
+              </div>
+              {metricsHistory.length >= 2 && (() => {
+                const maxQps = Math.max(1, ...metricsHistory.map((m) => m.qps))
+                const maxConn = Math.max(1, ...metricsHistory.map((m) => m.activeConnections))
+                const w = 520
+                const h = 110
+                const pts = (fn: (m: PerformanceMetricsSnapshot) => number, maxV: number) =>
+                  metricsHistory
+                    .map((m, i) => `${(i / Math.max(1, metricsHistory.length - 1)) * w},${h - 10 - (fn(m) / maxV) * (h - 20)}`)
+                    .join(' ')
+                return (
+                  <div className="p-3 rounded-lg border dh-border dh-surface">
+                    <div className="text-[11px] dh-muted mb-1 flex gap-4">
+                      <span className="text-blue-400">━ QPS (max {maxQps})</span>
+                      <span className="text-emerald-400">━ Active Connections (max {maxConn})</span>
+                    </div>
+                    <svg width={w} height={h} className="block max-w-full">
+                      <polyline fill="none" stroke="#3b82f6" strokeWidth={2} points={pts((m) => m.qps, maxQps)} />
+                      <polyline fill="none" stroke="#10b981" strokeWidth={2} points={pts((m) => m.activeConnections, maxConn)} />
+                    </svg>
+                  </div>
+                )
+              })()}
             </div>
           )}
 
+          {/* O073: Slow SQL -> 1-Click Open in SQL Editor or AI Optimize */}
           {section === 'slow' && (
             <div className="space-y-2">
               {slows.length === 0 ? (
                 <div className="dh-muted">No slow query digests recorded yet.</div>
               ) : (
                 slows.map((q, idx) => (
-                  <div key={idx} className="p-2.5 rounded border dh-border dh-surface">
-                    <div className="flex items-center justify-between mb-1">
+                  <div key={idx} className="p-2.5 rounded border dh-border dh-surface space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="font-medium">Runs: {q.execCount}</span>
                       <span className="dh-muted">
                         Avg: {q.avgMs}ms | Max: {q.maxMs}ms | Total: {q.totalMs}ms
                       </span>
+                      <div className="flex gap-1.5">
+                        <button
+                          onClick={() => openSqlTab(activeConnectionId, activeDatabase, q.digest, `slow_${idx + 1}.sql`)}
+                          className="px-2 py-0.5 rounded border dh-border hover:bg-slate-500/10 cursor-pointer"
+                        >
+                          Open in SQL
+                        </button>
+                        <button
+                          onClick={() =>
+                            openAiWithContext({
+                              mode: 'optimize_index',
+                              sql: q.digest,
+                              prompt: `Optimize this slow query (avg ${q.avgMs}ms, max ${q.maxMs}ms) and recommend indexes.`
+                            })
+                          }
+                          className="px-2 py-0.5 rounded bg-blue-600 text-white cursor-pointer"
+                        >
+                          AI Optimize
+                        </button>
+                      </div>
                     </div>
                     <pre className="font-mono text-[11px] whitespace-pre-wrap break-all dh-muted">{q.digest}</pre>
                   </div>
@@ -271,7 +362,15 @@ export const OpsMonitorTab: React.FC = () => {
                     </div>
                     <div className="dh-muted">{iss.detail}</div>
                     {iss.suggestedDdl && (
-                      <pre className="p-2 rounded bg-black/20 font-mono text-[11px] overflow-x-auto">{iss.suggestedDdl}</pre>
+                      <div className="space-y-1">
+                        <pre className="p-2 rounded bg-black/20 font-mono text-[11px] overflow-x-auto">{iss.suggestedDdl}</pre>
+                        <button
+                          onClick={() => openSqlTab(activeConnectionId, activeDatabase, iss.suggestedDdl!, `idx_${iss.table}.sql`)}
+                          className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[11px] cursor-pointer"
+                        >
+                          Open DDL in Editor (O074)
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))
@@ -333,15 +432,41 @@ export const OpsMonitorTab: React.FC = () => {
                 <button
                   disabled={!diffTargetConnId}
                   onClick={async () => {
-                    const sql = await window.api.v3.generateVarAlignSql(activeConnectionId, diffTargetConnId)
+                    const [diffs, sql] = await Promise.all([
+                      window.api.ops.serverVarsDiff(activeConnectionId, diffTargetConnId),
+                      window.api.v3.generateVarAlignSql(activeConnectionId, diffTargetConnId)
+                    ])
+                    setVarDiffs(diffs)
                     setAlignSql(sql)
-                    pushToast({ level: 'success', text: 'Generated variable alignment SQL (F140).' })
+                    pushToast({ level: 'success', text: `Compared ${diffs.length} differing variables (O080).` })
                   }}
                   className="px-2.5 py-1.5 rounded bg-blue-600 text-white cursor-pointer disabled:opacity-40"
                 >
-                  Generate Align SQL (F140)
+                  Compare &amp; Align Vars (O080)
                 </button>
               </div>
+              {varDiffs.length > 0 && (
+                <div className="max-h-48 overflow-auto border dh-border rounded">
+                  <table className="w-full border-collapse text-left text-[11px]">
+                    <thead className="dh-surface sticky top-0">
+                      <tr className="border-b dh-border">
+                        <th className="py-1 px-2">Variable</th>
+                        <th className="py-1 px-2 text-emerald-400">Source Value</th>
+                        <th className="py-1 px-2 text-rose-400">Target Value</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {varDiffs.map((d) => (
+                        <tr key={d.name} className="border-b dh-border bg-amber-500/8">
+                          <td className="py-1 px-2 font-mono">{d.name}</td>
+                          <td className="py-1 px-2 font-mono text-emerald-300">{d.sourceValue ?? 'N/A'}</td>
+                          <td className="py-1 px-2 font-mono text-rose-300">{d.targetValue ?? 'N/A'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               {alignSql && (
                 <pre className="p-2.5 rounded bg-black/25 font-mono text-[11px] max-h-40 overflow-auto">{alignSql}</pre>
               )}
@@ -367,25 +492,60 @@ export const OpsMonitorTab: React.FC = () => {
             </div>
           )}
 
+          {/* O079: Users & Visual GRANT / REVOKE Generator */}
           {section === 'users' && (
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="border-b dh-border dh-muted">
-                  <th className="py-1.5 px-2">User / Role</th>
-                  <th className="py-1.5 px-2">Host</th>
-                  <th className="py-1.5 px-2">Privileges</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u, i) => (
-                  <tr key={i} className="border-b dh-border">
-                    <td className="py-1.5 px-2 font-medium">{u.user}</td>
-                    <td className="py-1.5 px-2">{u.host || '-'}</td>
-                    <td className="py-1.5 px-2">{u.privileges.join(', ') || 'STANDARD'}</td>
+            <div className="space-y-3">
+              <div className="p-3 rounded-lg border dh-border dh-surface space-y-2">
+                <div className="font-semibold">Visual GRANT / REVOKE Builder (O079)</div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <select value={grantAction} onChange={(e) => setGrantAction(e.target.value as 'GRANT' | 'REVOKE')} className="px-2 py-1 rounded border dh-border dh-editor">
+                    <option value="GRANT">GRANT</option>
+                    <option value="REVOKE">REVOKE</option>
+                  </select>
+                  {['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'ALL PRIVILEGES'].map((pr) => (
+                    <label key={pr} className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={grantPrivs.includes(pr)}
+                        onChange={(e) =>
+                          setGrantPrivs((prev) => (e.target.checked ? [...prev, pr] : prev.filter((x) => x !== pr)))
+                        }
+                      />
+                      <span>{pr}</span>
+                    </label>
+                  ))}
+                  <input value={grantTarget} onChange={(e) => setGrantTarget(e.target.value)} placeholder="db.*" className="w-28 px-2 py-1 rounded border dh-border dh-editor font-mono" />
+                  <input value={grantUser} onChange={(e) => setGrantUser(e.target.value)} placeholder="'app'@'%' or role" className="w-36 px-2 py-1 rounded border dh-border dh-editor font-mono" />
+                  <button
+                    onClick={() => {
+                      const sql = `${grantAction} ${grantPrivs.join(', ') || 'SELECT'} ON ${grantTarget} ${grantAction === 'GRANT' ? 'TO' : 'FROM'} ${grantUser || "'user'@'localhost'"};`
+                      openSqlTab(activeConnectionId, activeDatabase, sql, 'privilege.sql')
+                    }}
+                    className="px-2.5 py-1 rounded bg-blue-600 text-white cursor-pointer"
+                  >
+                    Open in SQL
+                  </button>
+                </div>
+              </div>
+              <table className="w-full border-collapse text-left">
+                <thead>
+                  <tr className="border-b dh-border dh-muted">
+                    <th className="py-1.5 px-2">User / Role</th>
+                    <th className="py-1.5 px-2">Host</th>
+                    <th className="py-1.5 px-2">Privileges</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {users.map((u, i) => (
+                    <tr key={i} className="border-b dh-border">
+                      <td className="py-1.5 px-2 font-medium">{u.user}</td>
+                      <td className="py-1.5 px-2">{u.host || '-'}</td>
+                      <td className="py-1.5 px-2">{u.privileges.join(', ') || 'STANDARD'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
 
           {section === 'replication' && replication && (
@@ -441,22 +601,53 @@ export const OpsMonitorTab: React.FC = () => {
                 </button>
               </div>
               {benchResult && (
-                <div className="grid grid-cols-4 gap-2">
-                  {[
-                    ['QPS', benchResult.qps],
-                    ['Succeeded', `${benchResult.succeeded}/${benchResult.totalRuns}`],
-                    ['Avg (ms)', benchResult.avgMs],
-                    ['P50 (ms)', benchResult.p50Ms],
-                    ['P95 (ms)', benchResult.p95Ms],
-                    ['P99 (ms)', benchResult.p99Ms],
-                    ['Min (ms)', benchResult.minMs],
-                    ['Max (ms)', benchResult.maxMs]
-                  ].map(([k, v]) => (
-                    <div key={String(k)} className="p-2.5 rounded border dh-border dh-surface">
-                      <div className="dh-muted text-[11px]">{k}</div>
-                      <div className="text-base font-semibold">{v}</div>
-                    </div>
-                  ))}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <button
+                      onClick={() => {
+                        setBenchBaseline(benchResult)
+                        pushToast({ level: 'info', text: 'Pinned current benchmark as A/B Baseline.' })
+                      }}
+                      className="px-2.5 py-1 rounded border dh-border hover:bg-slate-500/10 cursor-pointer"
+                    >
+                      Pin as Baseline (O075)
+                    </button>
+                    {benchBaseline && (
+                      <div className="flex items-center gap-3 font-mono text-[11px]">
+                        <span>
+                          QPS Δ:{' '}
+                          <b className={benchResult.qps >= benchBaseline.qps ? 'text-emerald-400' : 'text-rose-400'}>
+                            {benchResult.qps >= benchBaseline.qps ? '+' : ''}
+                            {(((benchResult.qps - benchBaseline.qps) / Math.max(1, benchBaseline.qps)) * 100).toFixed(1)}%
+                          </b>
+                        </span>
+                        <span>
+                          P95 Δ:{' '}
+                          <b className={benchResult.p95Ms <= benchBaseline.p95Ms ? 'text-emerald-400' : 'text-rose-400'}>
+                            {benchResult.p95Ms >= benchBaseline.p95Ms ? '+' : ''}
+                            {(((benchResult.p95Ms - benchBaseline.p95Ms) / Math.max(0.1, benchBaseline.p95Ms)) * 100).toFixed(1)}%
+                          </b>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[
+                      ['QPS', benchResult.qps],
+                      ['Succeeded', `${benchResult.succeeded}/${benchResult.totalRuns}`],
+                      ['Avg (ms)', benchResult.avgMs],
+                      ['P50 (ms)', benchResult.p50Ms],
+                      ['P95 (ms)', benchResult.p95Ms],
+                      ['P99 (ms)', benchResult.p99Ms],
+                      ['Min (ms)', benchResult.minMs],
+                      ['Max (ms)', benchResult.maxMs]
+                    ].map(([k, v]) => (
+                      <div key={String(k)} className="p-2.5 rounded border dh-border dh-surface">
+                        <div className="dh-muted text-[11px]">{k}</div>
+                        <div className="text-base font-semibold">{v}</div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

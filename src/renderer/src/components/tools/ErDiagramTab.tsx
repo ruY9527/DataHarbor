@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react'
 import { ReactFlow, Background, Controls, MiniMap, type Node, type Edge } from '@xyflow/react'
-import { Loader2, RefreshCw } from 'lucide-react'
-import type { ErTableNode, TabRecord } from '@shared/types'
+import { Loader2, RefreshCw, Sparkles, Download } from 'lucide-react'
+import type { ErGraphData, ErTableNode, TabRecord } from '@shared/types'
+import { useWorkbenchStore } from '../../stores/workbench'
+import { generateDbml } from '../../lib/v4-engines'
 
 interface Props {
   tab: TabRecord
@@ -32,17 +34,21 @@ const TableNodeCard: React.FC<{ data: { table: ErTableNode } }> = ({ data }) => 
 const nodeTypes = { erTable: TableNodeCard }
 
 export const ErDiagramTab: React.FC<Props> = ({ tab }) => {
+  const { pushToast } = useWorkbenchStore()
+  const [graphData, setGraphData] = useState<ErGraphData | null>(null)
   const [nodes, setNodes] = useState<Node[]>([])
   const [edges, setEdges] = useState<Edge[]>([])
+  const [showVirtualFks, setShowVirtualFks] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const load = async (): Promise<void> => {
+  const load = async (includeVirtual = showVirtualFks): Promise<void> => {
     if (!tab.connectionId || !tab.databaseName) return
     setLoading(true)
     setError(null)
     try {
       const data = await window.api.tools.erGraph(tab.connectionId, tab.databaseName, tab.schemaName)
+      setGraphData(data)
       setNodes(
         data.tables.map((t) => ({
           id: t.id,
@@ -51,16 +57,32 @@ export const ErDiagramTab: React.FC<Props> = ({ tab }) => {
           data: { table: t }
         }))
       )
-      setEdges(
-        data.edges.map((e) => ({
-          id: e.id,
-          source: e.sourceTable,
-          target: e.targetTable,
-          label: `${e.sourceColumn} → ${e.targetColumn}`,
-          animated: true,
-          style: { stroke: '#0ea5e9', strokeWidth: 1.5 }
-        }))
-      )
+      const baseEdges: Edge[] = data.edges.map((e) => ({
+        id: e.id,
+        source: e.sourceTable,
+        target: e.targetTable,
+        label: `${e.sourceColumn} → ${e.targetColumn}`,
+        animated: true,
+        style: { stroke: '#0ea5e9', strokeWidth: 1.5 }
+      }))
+      // O068: Overlay inferred virtual FKs as dashed amber edges
+      if (includeVirtual) {
+        const vfks = await window.api.pro
+          .inferVirtualFks(tab.connectionId, tab.databaseName, tab.schemaName)
+          .catch(() => [])
+        const existingKeys = new Set(data.edges.map((e) => `${e.sourceTable}.${e.sourceColumn}`))
+        for (const v of vfks) {
+          if (existingKeys.has(`${v.sourceTable}.${v.sourceColumn}`)) continue
+          baseEdges.push({
+            id: `vfk-${v.sourceTable}-${v.sourceColumn}-${v.targetTable}`,
+            source: v.sourceTable,
+            target: v.targetTable,
+            label: `${v.sourceColumn} ⇢ ${v.targetColumn} (virtual)`,
+            style: { stroke: '#f59e0b', strokeWidth: 1.5, strokeDasharray: '5 4' }
+          })
+        }
+      }
+      setEdges(baseEdges)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -91,6 +113,41 @@ export const ErDiagramTab: React.FC<Props> = ({ tab }) => {
         <span className="px-2 py-1 rounded bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300">
           {nodes.length} table(s) · {edges.length} relation(s)
         </span>
+        <button
+          onClick={() => {
+            const next = !showVirtualFks
+            setShowVirtualFks(next)
+            void load(next)
+          }}
+          className={`h-7 px-2.5 rounded border text-xs inline-flex items-center gap-1 cursor-pointer ${
+            showVirtualFks
+              ? 'bg-amber-500/20 border-amber-500 text-amber-400'
+              : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700'
+          }`}
+          title="Overlay inferred virtual foreign keys as dashed lines (O068)"
+        >
+          <Sparkles className="w-3 h-3" /> Virtual FKs
+        </button>
+        <button
+          onClick={async () => {
+            if (!graphData) return
+            const dbml = generateDbml(
+              graphData.tables.map((t) => ({
+                name: t.name,
+                columns: t.columns.map((c) => ({ name: c.name, dataType: c.dataType, isPk: c.isPrimaryKey })),
+                fks: graphData.edges
+                  .filter((e) => e.sourceTable === t.name)
+                  .map((e) => ({ col: e.sourceColumn, refTable: e.targetTable, refCol: e.targetColumn }))
+              }))
+            )
+            const saved = await window.api.files.saveText(dbml, `${tab.databaseName}.dbml`, 'dbml')
+            if (saved) pushToast({ level: 'success', text: `Saved DBML to ${saved}` })
+          }}
+          className="h-7 px-2.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs inline-flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          title="Export DBML (O068)"
+        >
+          <Download className="w-3 h-3" /> DBML
+        </button>
         <button
           onClick={() => void load()}
           className="h-7 px-2.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs inline-flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"

@@ -160,6 +160,8 @@ export interface ConnectionStatusInfo {
   version?: string
   latencyMs?: number
   lastError?: string
+  troubleshootingHint?: string
+  reconnecting?: boolean
   updatedAt: number
 }
 
@@ -346,6 +348,8 @@ export interface TabRecord {
   sortOrder: number
   updatedAt: number
   filePath?: string
+  pinned?: boolean
+  dirty?: boolean
 }
 
 export type QueryHistoryStatus = 'success' | 'error' | 'cancelled'
@@ -382,6 +386,7 @@ export interface ExportRequest {
   format: ExportFormat
   filePath: string
   batchSize?: number
+  extraTables?: string[]
 }
 
 export interface ExportResult {
@@ -572,6 +577,8 @@ export interface AppSettings {
   colorBlindFriendly?: boolean
   mcpServerEnabled?: boolean
   mcpServerPort?: number
+  sidebarWidth?: number
+  editorHeightPct?: number
 }
 
 export interface AutocompleteSchema {
@@ -761,6 +768,7 @@ export interface ImportRequest {
   columnMapping: Record<string, string>
   batchSize?: number
   skipErrors?: boolean
+  transforms?: { trim?: boolean; emptyToNull?: boolean }
 }
 
 export interface ImportResult {
@@ -786,6 +794,15 @@ export interface ScriptRunResult {
   lastByteOffset: number
   errors: string[]
   durationMs: number
+}
+
+export interface ScriptProgressEvent {
+  filePath: string
+  statementsExecuted: number
+  statementsFailed: number
+  bytesRead: number
+  totalBytes: number
+  percent: number
 }
 
 /** F055: Backup & Restore */
@@ -829,11 +846,13 @@ export interface MockDataRequest {
   target: TableRef
   rowCount: number
   columnGenerators?: Record<string, string>
+  previewOnly?: boolean
 }
 
 export interface MockDataResult {
   rowsInserted: number
   durationMs: number
+  previewRows?: Record<string, SqlValue>[]
 }
 
 /** F058: Migration pair */
@@ -1251,13 +1270,24 @@ export interface AppPerfStats {
   portableMode: boolean
 }
 
+export interface McpCallRecord {
+  tool: string
+  summary: string
+  status: 'ok' | 'blocked' | 'error'
+  timestamp: number
+}
+
 export interface McpServerStatus {
   running: boolean
   port: number
   url?: string
   readOnlyEnforced: boolean
   toolCount: number
+  callCount?: number
+  recentCalls?: McpCallRecord[]
 }
+
+export type ImportConflictStrategy = 'skip' | 'overwrite' | 'keep_both'
 
 /** F201-F300: Pro Pure Feature Types */
 export interface TableDataDiffResult {
@@ -1381,7 +1411,10 @@ export interface DataHarborApi {
     inspectSsl: (host: string, port: number) => Promise<SslCertificateInfo>
     discoverSshConfig: () => Promise<DiscoveredSshHost[]>
     exportEncryptedBundle: (passphrase: string) => Promise<string | null>
-    importEncryptedBundle: (passphrase: string) => Promise<{ imported: number }>
+    importEncryptedBundle: (
+      passphrase: string,
+      strategy?: ImportConflictStrategy
+    ) => Promise<{ imported: number; skipped?: number }>
   }
   security: {
     checkDangerousSql: (connectionId: string, sql: string) => Promise<DangerousSqlCheck>
@@ -1413,6 +1446,7 @@ export interface DataHarborApi {
     getTableDdl: (connectionId: string, target: TableRef) => Promise<string>
     autocomplete: (connectionId: string, database: string, schema?: string) => Promise<AutocompleteSchema>
     invalidate: (connectionId: string) => Promise<void>
+    invalidateTable: (connectionId: string, target: TableRef) => Promise<void>
     globalSearch: (query: string) => Promise<GlobalSearchItem[]>
     listFavorites: () => Promise<FavoriteObject[]>
     toggleFavorite: (fav: Omit<FavoriteObject, 'id' | 'createdAt'>) => Promise<FavoriteObject[]>
@@ -1471,6 +1505,7 @@ export interface DataHarborApi {
   files: {
     openSql: () => Promise<{ filePath: string; content: string } | null>
     saveSql: (content: string, filePath?: string) => Promise<string | null>
+    saveText: (content: string, defaultName: string, ext?: string) => Promise<string | null>
     mountFolder: () => Promise<string | null>
     listSqlFolder: (dirPath: string) => Promise<{ name: string; path: string }[]>
     listSnapshots: (tabId: string) => Promise<TabSnapshot[]>
@@ -1543,6 +1578,7 @@ export interface DataHarborApi {
     aiGetConfig: () => Promise<AiConfig>
     aiSaveConfig: (input: AiConfigInput) => Promise<AiConfig>
     aiAssist: (req: AiAssistRequest) => Promise<AiAssistResponse>
+    aiTestConnection: () => Promise<{ ok: boolean; latencyMs: number; model: string; provider: string; error?: string }>
     aiSchemaRag: (
       connectionId: string,
       database: string,
@@ -1581,6 +1617,7 @@ export interface DataHarborApi {
   governance: {
     listDqRules: () => Promise<DataQualityRule[]>
     saveDqRule: (rule: Omit<DataQualityRule, 'id'> & { id?: string }) => Promise<DataQualityRule>
+    deleteDqRule: (id: string) => Promise<void>
     runDqChecks: (connectionId: string) => Promise<DataQualityReportItem[]>
     scanPii: (connectionId: string, database: string, schema?: string) => Promise<PiiScanFinding[]>
     runMaskingDump: (connectionId: string, database: string, filePath: string) => Promise<BackupResult>
@@ -1651,7 +1688,13 @@ export interface DataHarborApi {
     binColumn: (connectionId: string, target: TableRef, column: string, bins: number) => Promise<NumericBinItem[]>
     clipboardCreateTable: (connectionId: string, database: string, tableName: string, rawText: string) => Promise<{ rowsInserted: number; ddl: string }>
     exportSqlitePackage: (connectionId: string, database: string, tables: string[]) => Promise<{ filePath: string; tablesExported: number } | null>
-    importHttpApi: (connectionId: string, database: string, tableName: string, url: string) => Promise<{ rowsInserted: number; ddl: string }>
+    importHttpApi: (
+      connectionId: string,
+      database: string,
+      tableName: string,
+      url: string,
+      options?: { headers?: Record<string, string>; jsonPath?: string }
+    ) => Promise<{ rowsInserted: number; ddl: string }>
     scanAutoIncOverflow: (connectionId: string, database: string) => Promise<AutoIncOverflowItem[]>
     generateUtf8mb4Migration: (connectionId: string, database: string) => Promise<string>
     listPgExtensions: (connectionId: string, database: string) => Promise<{ name: string; version: string; comment: string }[]>
@@ -1687,4 +1730,5 @@ export interface DataHarborApi {
     exportDdlTree: (connectionId: string, database: string) => Promise<{ dirPath: string; filesWritten: number } | null>
   }
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => () => void
+  onScriptProgress?: (callback: (ev: ScriptProgressEvent) => void) => () => void
 }

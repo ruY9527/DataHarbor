@@ -43,6 +43,7 @@ import type {
   WorkspaceSnapshot
 } from '@shared/types'
 import type { LocalStore } from '../storage/local-store'
+import { diagnoseConnectionError } from '../core/connection-manager'
 import type { ConnectionManager } from '../core/connection-manager'
 import type { MetadataCache } from '../core/metadata-cache'
 import type { QueryExecutor } from '../core/query-executor'
@@ -179,11 +180,19 @@ export function registerIpcHandlers(ctx: AppContext): void {
     const storedSecret =
       input.id && input.keepExistingSecrets ? ctx.store.getConnectionSecret(input.id) : {}
     const config = buildTempConfig(input, existing)
-    return ctx.connections.testConnection(config, {
-      password: input.password || storedSecret.password,
-      sshPassword: input.sshPassword || storedSecret.sshPassword,
-      sshPassphrase: input.sshPassphrase || storedSecret.sshPassphrase
-    })
+    try {
+      return await ctx.connections.testConnection(config, {
+        password: input.password || storedSecret.password,
+        sshPassword: input.sshPassword || storedSecret.sshPassword,
+        sshPassphrase: input.sshPassphrase || storedSecret.sshPassphrase,
+        proxyPassword: input.proxyPassword || storedSecret.proxyPassword,
+        iamSecretKey: input.iamSecretKey || storedSecret.iamSecretKey
+      })
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err)
+      const hint = diagnoseConnectionError(raw, config.dbType)
+      throw new Error(`${raw}\n💡 Hint: ${hint}`)
+    }
   })
   ipcMain.handle(IPC_CHANNELS.CONN_CONNECT, (_e, id: string) => ctx.connections.connect(id))
   ipcMain.handle(IPC_CHANNELS.CONN_DISCONNECT, (_e, id: string) => ctx.connections.disconnect(id))
@@ -258,6 +267,9 @@ export function registerIpcHandlers(ctx: AppContext): void {
   )
   ipcMain.handle(IPC_CHANNELS.META_INVALIDATE, (_e, connectionId: string) =>
     ctx.cache.invalidateConnection(connectionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.META_INVALIDATE_TABLE, (_e, connectionId: string, target: TableRef) =>
+    ctx.connections.invalidateTable(connectionId, target)
   )
 
   // ---- Query & Mutations ----
@@ -343,6 +355,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
     ctx.store.saveAiConfig(input)
   )
   ipcMain.handle(IPC_CHANNELS.TOOLS_AI_ASSIST, (_e, req: AiAssistRequest) => ctx.ai.assist(req))
+  ipcMain.handle(IPC_CHANNELS.TOOLS_AI_TEST, () => ctx.ai.testConnection())
   ipcMain.handle(IPC_CHANNELS.TOOLS_HTTP_STATUS, () => ctx.httpServer.getStatus())
   ipcMain.handle(IPC_CHANNELS.TOOLS_HTTP_TOGGLE, async (_e, enable: boolean, port?: number) => {
     const targetPort = port ?? ctx.store.getSettings().httpServerPort
@@ -382,41 +395,67 @@ export function registerIpcHandlers(ctx: AppContext): void {
     writeFileSync(res.filePath, encrypted, 'utf8')
     return res.filePath
   })
-  ipcMain.handle(IPC_CHANNELS.CONN_IMPORT_ENCRYPTED_BUNDLE, async (_e, passphrase: string) => {
-    const win = ctx.getWindow()
-    const res = await dialog.showOpenDialog(win ?? undefined!, {
-      title: 'Import Encrypted Connection Bundle',
-      properties: ['openFile'],
-      filters: [{ name: 'DataHarbor Bundle', extensions: ['dhbundle', 'json'] }]
-    })
-    if (res.canceled || !res.filePaths[0]) return { imported: 0 }
-    const raw = readFileSync(res.filePaths[0], 'utf8')
-    const bundle = decryptConnectionBundle<{
-      connections: { config: ConnectionConfig; secret?: { password?: string; sshPassword?: string; sshPassphrase?: string } }[]
-    }>(raw, passphrase)
-    let imported = 0
-    for (const item of bundle.connections ?? []) {
-      ctx.store.saveConnection({
-        name: item.config.name,
-        dbType: item.config.dbType,
-        host: item.config.host,
-        port: item.config.port,
-        username: item.config.username,
-        defaultDb: item.config.defaultDb,
-        filePath: item.config.filePath,
-        envTag: item.config.envTag,
-        color: item.config.color,
-        readOnly: item.config.readOnly,
-        sslConfig: item.config.sslConfig,
-        sshConfig: item.config.sshConfig,
-        password: item.secret?.password,
-        sshPassword: item.secret?.sshPassword,
-        sshPassphrase: item.secret?.sshPassphrase
+  ipcMain.handle(
+    IPC_CHANNELS.CONN_IMPORT_ENCRYPTED_BUNDLE,
+    async (_e, passphrase: string, strategy: 'skip' | 'overwrite' | 'keep_both' = 'keep_both') => {
+      const win = ctx.getWindow()
+      const res = await dialog.showOpenDialog(win ?? undefined!, {
+        title: 'Import Encrypted Connection Bundle',
+        properties: ['openFile'],
+        filters: [{ name: 'DataHarbor Bundle', extensions: ['dhbundle', 'json'] }]
       })
-      imported++
+      if (res.canceled || !res.filePaths[0]) return { imported: 0, skipped: 0 }
+      const raw = readFileSync(res.filePaths[0], 'utf8')
+      const bundle = decryptConnectionBundle<{
+        connections: {
+          config: ConnectionConfig
+          secret?: {
+            password?: string
+            sshPassword?: string
+            sshPassphrase?: string
+            proxyPassword?: string
+            iamSecretKey?: string
+          }
+        }[]
+      }>(raw, passphrase)
+      const existingByName = new Map(ctx.store.listConnections().map((c) => [c.name, c]))
+      let imported = 0
+      let skipped = 0
+      for (const item of bundle.connections ?? []) {
+        const dup = existingByName.get(item.config.name)
+        if (dup && strategy === 'skip') {
+          skipped++
+          continue
+        }
+        const targetId = dup && strategy === 'overwrite' ? dup.id : undefined
+        const targetName = dup && strategy === 'keep_both' ? `${item.config.name} (Imported)` : item.config.name
+        ctx.store.saveConnection({
+          id: targetId,
+          name: targetName,
+          dbType: item.config.dbType,
+          host: item.config.host,
+          port: item.config.port,
+          username: item.config.username,
+          defaultDb: item.config.defaultDb,
+          filePath: item.config.filePath,
+          envTag: item.config.envTag,
+          color: item.config.color,
+          readOnly: item.config.readOnly,
+          sslConfig: item.config.sslConfig,
+          sshConfig: item.config.sshConfig,
+          proxyConfig: item.config.proxyConfig,
+          iamConfig: item.config.iamConfig,
+          password: item.secret?.password,
+          sshPassword: item.secret?.sshPassword,
+          sshPassphrase: item.secret?.sshPassphrase,
+          proxyPassword: item.secret?.proxyPassword,
+          iamSecretKey: item.secret?.iamSecretKey
+        })
+        imported++
+      }
+      return { imported, skipped }
     }
-    return { imported }
-  })
+  )
 
   ipcMain.handle(IPC_CHANNELS.SEC_CHECK_DANGEROUS_SQL, (_e, connectionId: string, sql: string) => {
     const cfg = ctx.store.getConnection(connectionId)
@@ -563,6 +602,20 @@ export function registerIpcHandlers(ctx: AppContext): void {
     writeFileSync(targetPath, content, 'utf8')
     return targetPath
   })
+  ipcMain.handle(
+    IPC_CHANNELS.FILE_SAVE_TEXT,
+    async (_e, content: string, defaultName: string, ext = 'md') => {
+      const win = ctx.getWindow()
+      const res = await dialog.showSaveDialog(win ?? undefined!, {
+        title: `Save ${defaultName}`,
+        defaultPath: defaultName,
+        filters: [{ name: ext.toUpperCase(), extensions: [ext] }]
+      })
+      if (res.canceled || !res.filePath) return null
+      writeFileSync(res.filePath, content, 'utf8')
+      return res.filePath
+    }
+  )
   ipcMain.handle(IPC_CHANNELS.FILE_MOUNT_FOLDER, async () => {
     const win = ctx.getWindow()
     const res = await dialog.showOpenDialog(win ?? undefined!, {
@@ -599,7 +652,12 @@ export function registerIpcHandlers(ctx: AppContext): void {
   )
   ipcMain.handle(IPC_CHANNELS.IMPORT_RUN, (_e, req: ImportRequest) => ctx.pipeline.runImport(req))
   ipcMain.handle(IPC_CHANNELS.SCRIPT_RUN_STREAM, (_e, req: ScriptRunRequest) =>
-    ctx.pipeline.runScriptStream(req)
+    ctx.pipeline.runScriptStream(req, (progress) => {
+      const win = ctx.getWindow()
+      if (win && !win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.SCRIPT_PROGRESS, progress)
+      }
+    })
   )
   ipcMain.handle(IPC_CHANNELS.BACKUP_RUN, (_e, req: BackupRequest) => ctx.pipeline.runBackup(req))
   ipcMain.handle(
@@ -803,6 +861,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
     }
     return ctx.governance.runMaskingDump(connectionId, database, out)
   })
+  ipcMain.handle(IPC_CHANNELS.GOV_DQ_DELETE, (_e, id: string) => ctx.store.deleteDqRule(id))
   ipcMain.handle(IPC_CHANNELS.GOV_LINEAGE, (_e, connectionId: string, database: string, schema?: string) =>
     ctx.governance.buildColumnLineage(connectionId, database, schema)
   )
@@ -1003,8 +1062,14 @@ export function registerIpcHandlers(ctx: AppContext): void {
   )
   ipcMain.handle(
     IPC_CHANNELS.PRO_IMPORT_HTTP_API,
-    (_e, connectionId: string, database: string, tableName: string, url: string) =>
-      ctx.proTools.importHttpApi(connectionId, database, tableName, url)
+    (
+      _e,
+      connectionId: string,
+      database: string,
+      tableName: string,
+      url: string,
+      options?: { headers?: Record<string, string>; jsonPath?: string }
+    ) => ctx.proTools.importHttpApi(connectionId, database, tableName, url, options)
   )
   ipcMain.handle(IPC_CHANNELS.PRO_AUTOINC_OVERFLOW, (_e, connectionId: string, database: string) =>
     ctx.proTools.scanAutoIncOverflow(connectionId, database)

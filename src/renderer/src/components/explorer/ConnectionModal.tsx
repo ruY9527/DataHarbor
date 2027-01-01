@@ -17,7 +17,7 @@ import {
   ArrowLeft,
   ChevronRight
 } from 'lucide-react'
-import type { ConnectionInput, DbType, EnvTag } from '@shared/types'
+import type { ConnectionInput, DbType, DiscoveredSshHost, EnvTag } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
 
 const ENV_COLORS: Record<EnvTag, string> = {
@@ -304,6 +304,21 @@ export const ConnectionModal: React.FC = () => {
   const [sshAuthType, setSshAuthType] = useState<'password' | 'privateKey' | 'agent'>(
     existing?.sshConfig?.authType ?? 'password'
   )
+  const [sshDiscovered, setSshDiscovered] = useState<DiscoveredSshHost[]>([])
+
+  // O015: HTTP / SOCKS5 Proxy state
+  const [proxyEnabled, setProxyEnabled] = useState(existing?.proxyConfig?.enabled ?? false)
+  const [proxyType, setProxyType] = useState<'http' | 'socks5'>(existing?.proxyConfig?.type ?? 'socks5')
+  const [proxyHost, setProxyHost] = useState(existing?.proxyConfig?.host ?? '')
+  const [proxyPort, setProxyPort] = useState(existing?.proxyConfig?.port ?? 1080)
+  const [proxyUser, setProxyUser] = useState(existing?.proxyConfig?.username ?? '')
+  const [proxyPassword, setProxyPassword] = useState('')
+
+  // O016: AWS RDS IAM Auth state
+  const [iamEnabled, setIamEnabled] = useState(existing?.iamConfig?.enabled ?? false)
+  const [iamRegion, setIamRegion] = useState(existing?.iamConfig?.region ?? 'us-east-1')
+  const [iamAccessKeyId, setIamAccessKeyId] = useState(existing?.iamConfig?.accessKeyId ?? '')
+  const [iamSecretKey, setIamSecretKey] = useState('')
 
   const [testing, setTesting] = useState(false)
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -344,7 +359,18 @@ export const ConnectionModal: React.FC = () => {
     setSshPassword('')
     setSshKeyPath(editingConnection?.sshConfig?.privateKeyPath ?? '')
     setSshAuthType(editingConnection?.sshConfig?.authType ?? 'password')
+    setProxyEnabled(editingConnection?.proxyConfig?.enabled ?? false)
+    setProxyType(editingConnection?.proxyConfig?.type ?? 'socks5')
+    setProxyHost(editingConnection?.proxyConfig?.host ?? '')
+    setProxyPort(editingConnection?.proxyConfig?.port ?? 1080)
+    setProxyUser(editingConnection?.proxyConfig?.username ?? '')
+    setProxyPassword('')
+    setIamEnabled(editingConnection?.iamConfig?.enabled ?? false)
+    setIamRegion(editingConnection?.iamConfig?.region ?? 'us-east-1')
+    setIamAccessKeyId(editingConnection?.iamConfig?.accessKeyId ?? '')
+    setIamSecretKey('')
     setTestMsg(null)
+    void window.api.connections.discoverSshConfig().then(setSshDiscovered).catch(() => setSshDiscovered([]))
   }, [modal, editingConnection])
 
   const filteredEngines = useMemo(() => {
@@ -370,25 +396,20 @@ export const ConnectionModal: React.FC = () => {
     setDbType(next)
     setConfigTab('general')
     setTestMsg(null)
-    if (next === 'mysql') {
-      setPort(3306)
-      if (!username || username === 'postgres') setUsername('root')
-    } else if (next === 'postgres') {
-      setPort(5432)
-      if (!username || username === 'root') setUsername('postgres')
-    } else {
-      setPort(0)
-    }
+    setPort(eng.defaultPort ?? 0)
+    setUsername(eng.defaultUser ?? '')
     setStep('configure')
   }
+
+  const isEmbeddedFileDb = dbType === 'sqlite' || dbType === 'duckdb' || dbType === 'turso'
 
   const buildInput = (): ConnectionInput => ({
     id: existing?.id,
     groupId: groupId || null,
     name:
       name.trim() ||
-      (dbType === 'sqlite'
-        ? filePath.split(/[\\/]/).pop() || 'SQLite'
+      (isEmbeddedFileDb
+        ? filePath.split(/[\\/]/).pop() || activeEngine.name
         : `${activeEngine.name} (${host})`),
     dbType,
     host,
@@ -401,6 +422,8 @@ export const ConnectionModal: React.FC = () => {
     readOnly,
     password: password || undefined,
     sshPassword: sshPassword || undefined,
+    proxyPassword: proxyPassword || undefined,
+    iamSecretKey: iamSecretKey || undefined,
     keepExistingSecrets: Boolean(existing),
     sslConfig: sslEnabled ? { enabled: true, rejectUnauthorized: sslRejectUnauthorized } : undefined,
     sshConfig: sshEnabled
@@ -410,7 +433,25 @@ export const ConnectionModal: React.FC = () => {
           port: sshPort,
           username: sshUser,
           authType: sshAuthType,
-          privateKeyPath: sshKeyPath || undefined
+          privateKeyPath: sshKeyPath || undefined,
+          useAgent: sshAuthType === 'agent'
+        }
+      : undefined,
+    proxyConfig: proxyEnabled
+      ? {
+          enabled: true,
+          type: proxyType,
+          host: proxyHost,
+          port: proxyPort,
+          username: proxyUser || undefined
+        }
+      : undefined,
+    iamConfig: iamEnabled
+      ? {
+          enabled: true,
+          provider: 'aws_rds',
+          region: iamRegion,
+          accessKeyId: iamAccessKeyId
         }
       : undefined
   })
@@ -445,9 +486,9 @@ export const ConnectionModal: React.FC = () => {
 
   const configTabs: { id: ConfigTab; label: string; icon: React.ReactNode; hidden?: boolean }[] = [
     { id: 'general', label: 'General', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
-    { id: 'ssl', label: 'SSL', icon: <Lock className="w-3.5 h-3.5" />, hidden: dbType === 'sqlite' },
-    { id: 'ssh', label: 'SSH', icon: <Terminal className="w-3.5 h-3.5" />, hidden: dbType === 'sqlite' },
-    { id: 'advanced', label: 'Safety & Tags', icon: <Shield className="w-3.5 h-3.5" /> }
+    { id: 'ssl', label: 'SSL', icon: <Lock className="w-3.5 h-3.5" />, hidden: isEmbeddedFileDb },
+    { id: 'ssh', label: 'SSH', icon: <Terminal className="w-3.5 h-3.5" />, hidden: isEmbeddedFileDb },
+    { id: 'advanced', label: 'Proxy / IAM / Safety', icon: <Shield className="w-3.5 h-3.5" /> }
   ]
 
   return (
@@ -680,14 +721,20 @@ export const ConnectionModal: React.FC = () => {
                     </label>
                   </div>
 
-                  {dbType === 'sqlite' ? (
+                  {isEmbeddedFileDb ? (
                     <label className="space-y-1.5 block">
-                      <span className="dh-muted font-medium">SQLite Database File</span>
+                      <span className="dh-muted font-medium">{activeEngine.name} File Path / URL</span>
                       <div className="flex gap-2">
                         <input
                           value={filePath}
                           onChange={(e) => setFilePath(e.target.value)}
-                          placeholder="C:\path\to\database.db"
+                          placeholder={
+                            dbType === 'duckdb'
+                              ? 'C:\\path\\to\\analytics.duckdb (or :memory:)'
+                              : dbType === 'turso'
+                                ? 'libsql://your-db.turso.io or local .db'
+                                : 'C:\\path\\to\\database.db'
+                          }
                           className="flex-1 h-8 px-2.5 dh-input font-mono"
                         />
                         <button
@@ -726,17 +773,20 @@ export const ConnectionModal: React.FC = () => {
                       </div>
 
                       <div className="grid grid-cols-2 gap-3.5">
-                        <label className="space-y-1.5 block">
-                          <span className="dh-muted font-medium">Username</span>
-                          <input
-                            value={username}
-                            onChange={(e) => setUsername(e.target.value)}
-                            className="w-full h-8 px-2.5 dh-input font-mono"
-                          />
-                        </label>
-                        <label className="space-y-1.5 block">
+                        {dbType !== 'redis' && (
+                          <label className="space-y-1.5 block">
+                            <span className="dh-muted font-medium">Username</span>
+                            <input
+                              value={username}
+                              onChange={(e) => setUsername(e.target.value)}
+                              className="w-full h-8 px-2.5 dh-input font-mono"
+                            />
+                          </label>
+                        )}
+                        <label className={`space-y-1.5 block ${dbType === 'redis' ? 'col-span-2' : ''}`}>
                           <span className="dh-muted font-medium">
-                            Password {existing?.hasPassword && '(saved in vault)'}
+                            {dbType === 'redis' ? 'AUTH Password' : 'Password'}{' '}
+                            {existing?.hasPassword && '(saved in vault)'}
                           </span>
                           <input
                             type="password"
@@ -749,11 +799,19 @@ export const ConnectionModal: React.FC = () => {
                       </div>
 
                       <label className="space-y-1.5 block">
-                        <span className="dh-muted font-medium">Default Database</span>
+                        <span className="dh-muted font-medium">
+                          {dbType === 'redis' ? 'Redis DB Index (0–15)' : dbType === 'elasticsearch' ? 'Default Index Prefix' : 'Default Database'}
+                        </span>
                         <input
                           value={defaultDb}
                           onChange={(e) => setDefaultDb(e.target.value)}
-                          placeholder={dbType === 'postgres' ? 'postgres' : 'optional'}
+                          placeholder={
+                            dbType === 'redis'
+                              ? '0'
+                              : dbType === 'postgres' || dbType === 'supabase' || dbType === 'neon'
+                                ? 'postgres'
+                                : 'optional'
+                          }
                           className="w-full h-8 px-2.5 dh-input font-mono"
                         />
                       </label>
@@ -791,16 +849,44 @@ export const ConnectionModal: React.FC = () => {
                 </div>
               )}
 
-              {configTab === 'ssh' && dbType !== 'sqlite' && (
+              {configTab === 'ssh' && !isEmbeddedFileDb && (
                 <div className="space-y-3">
-                  <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
-                    <input
-                      type="checkbox"
-                      checked={sshEnabled}
-                      onChange={(e) => setSshEnabled(e.target.checked)}
-                    />
-                    <span>Connect via SSH Tunnel (Local Port Forwarding)</span>
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+                      <input
+                        type="checkbox"
+                        checked={sshEnabled}
+                        onChange={(e) => setSshEnabled(e.target.checked)}
+                      />
+                      <span>Connect via SSH Tunnel (Local Port Forwarding)</span>
+                    </label>
+                    {sshDiscovered.length > 0 && (
+                      <select
+                        defaultValue=""
+                        onChange={(e) => {
+                          const found = sshDiscovered.find((h) => h.alias === e.target.value)
+                          if (!found) return
+                          setSshEnabled(true)
+                          setSshHost(found.hostName)
+                          setSshPort(found.port || 22)
+                          if (found.user) setSshUser(found.user)
+                          if (found.identityFile) {
+                            setSshAuthType('privateKey')
+                            setSshKeyPath(found.identityFile)
+                          }
+                        }}
+                        className="h-7 px-2 text-[11px] dh-input max-w-[180px]"
+                        title="O014: Import from ~/.ssh/config"
+                      >
+                        <option value="">Import ~/.ssh/config...</option>
+                        {sshDiscovered.map((h) => (
+                          <option key={h.alias} value={h.alias}>
+                            {h.alias} ({h.hostName})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
 
                   {sshEnabled && (
                     <div className="p-3.5 rounded-lg border dh-border dh-elevated space-y-3">
@@ -840,12 +926,13 @@ export const ConnectionModal: React.FC = () => {
                           <select
                             value={sshAuthType}
                             onChange={(e) =>
-                              setSshAuthType(e.target.value as 'password' | 'privateKey')
+                              setSshAuthType(e.target.value as 'password' | 'privateKey' | 'agent')
                             }
                             className="w-full h-8 px-2.5 dh-input"
                           >
                             <option value="password">Password</option>
                             <option value="privateKey">Private Key File</option>
+                            <option value="agent">System SSH Agent</option>
                           </select>
                         </label>
                       </div>
@@ -861,7 +948,7 @@ export const ConnectionModal: React.FC = () => {
                             className="w-full h-8 px-2.5 dh-input"
                           />
                         </label>
-                      ) : (
+                      ) : sshAuthType === 'privateKey' ? (
                         <label className="space-y-1 block">
                           <span className="dh-muted">Private Key Path</span>
                           <input
@@ -871,6 +958,10 @@ export const ConnectionModal: React.FC = () => {
                             className="w-full h-8 px-2.5 dh-input font-mono"
                           />
                         </label>
+                      ) : (
+                        <div className="text-[11px] dh-subtle">
+                          Uses SSH_AUTH_SOCK / Windows OpenSSH Agent automatically.
+                        </div>
                       )}
                     </div>
                   )}
@@ -914,26 +1005,114 @@ export const ConnectionModal: React.FC = () => {
                       <span>Read-Only Protection Mode</span>
                     </label>
                     <p className="text-[11px] dh-muted pl-5">
-                      Blocks INSERT / UPDATE / DELETE / DDL in both the UI and Main Process execution guard. Recommended for production databases.
+                      Blocks INSERT / UPDATE / DELETE / DDL in both the UI and Main Process execution guard.
                     </p>
                   </div>
+
+                  {/* O015: HTTP / SOCKS5 Proxy */}
+                  {!isEmbeddedFileDb && (
+                    <div className="p-3 rounded-lg border dh-border dh-elevated space-y-2">
+                      <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+                        <input
+                          type="checkbox"
+                          checked={proxyEnabled}
+                          onChange={(e) => setProxyEnabled(e.target.checked)}
+                        />
+                        <span>Route via HTTP / SOCKS5 Proxy (O015)</span>
+                      </label>
+                      {proxyEnabled && (
+                        <div className="grid grid-cols-4 gap-2 pt-1">
+                          <select
+                            value={proxyType}
+                            onChange={(e) => setProxyType(e.target.value as 'http' | 'socks5')}
+                            className="h-7 px-2 dh-input"
+                          >
+                            <option value="socks5">SOCKS5</option>
+                            <option value="http">HTTP</option>
+                          </select>
+                          <input
+                            value={proxyHost}
+                            onChange={(e) => setProxyHost(e.target.value)}
+                            placeholder="127.0.0.1"
+                            className="col-span-2 h-7 px-2 dh-input font-mono"
+                          />
+                          <input
+                            type="number"
+                            value={proxyPort}
+                            onChange={(e) => setProxyPort(Number(e.target.value))}
+                            className="h-7 px-2 dh-input font-mono"
+                          />
+                          <input
+                            value={proxyUser}
+                            onChange={(e) => setProxyUser(e.target.value)}
+                            placeholder="Username (opt)"
+                            className="col-span-2 h-7 px-2 dh-input"
+                          />
+                          <input
+                            type="password"
+                            value={proxyPassword}
+                            onChange={(e) => setProxyPassword(e.target.value)}
+                            placeholder="Password (encrypted)"
+                            className="col-span-2 h-7 px-2 dh-input"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* O016: AWS RDS IAM Auth */}
+                  {(dbType === 'mysql' || dbType === 'postgres' || dbType === 'mariadb') && (
+                    <div className="p-3 rounded-lg border dh-border dh-elevated space-y-2">
+                      <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+                        <input
+                          type="checkbox"
+                          checked={iamEnabled}
+                          onChange={(e) => setIamEnabled(e.target.checked)}
+                        />
+                        <span>AWS RDS IAM SigV4 Dynamic Token Auth (O016)</span>
+                      </label>
+                      {iamEnabled && (
+                        <div className="grid grid-cols-3 gap-2 pt-1">
+                          <input
+                            value={iamRegion}
+                            onChange={(e) => setIamRegion(e.target.value)}
+                            placeholder="us-east-1"
+                            className="h-7 px-2 dh-input font-mono"
+                          />
+                          <input
+                            value={iamAccessKeyId}
+                            onChange={(e) => setIamAccessKeyId(e.target.value)}
+                            placeholder="AWS AccessKeyId"
+                            className="h-7 px-2 dh-input font-mono"
+                          />
+                          <input
+                            type="password"
+                            value={iamSecretKey}
+                            onChange={(e) => setIamSecretKey(e.target.value)}
+                            placeholder="SecretKey (vault)"
+                            className="h-7 px-2 dh-input"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
               {testMsg && (
                 <div
-                  className={`p-2.5 rounded-lg flex items-center gap-2 text-xs ${
+                  className={`p-2.5 rounded-lg flex items-start gap-2 text-xs whitespace-pre-wrap ${
                     testMsg.ok
                       ? 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/30'
                       : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
                   }`}
                 >
                   {testMsg.ok ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                   ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   )}
-                  <span className="break-all">{testMsg.text}</span>
+                  <span className="break-words">{testMsg.text}</span>
                 </div>
               )}
             </div>

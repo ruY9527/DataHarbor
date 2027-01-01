@@ -15,6 +15,7 @@ import type {
   MockDataRequest,
   MockDataResult,
   SchemaDiffRequest,
+  ScriptProgressEvent,
   ScriptRunRequest,
   ScriptRunResult,
   SqlValue
@@ -135,13 +136,14 @@ function createZipBuffer(entries: { name: string; content: Buffer }[]): Buffer {
   return Buffer.concat([...localParts, centralDir, eocd])
 }
 
-/** F053: Pure Node.js OOXML .xlsx generator with frozen header row */
-export function buildXlsxBuffer(
-  sheetName: string,
-  columns: string[],
-  rows: Record<string, SqlValue>[]
+/** O053: Pure Node.js Multi-Sheet OOXML .xlsx generator with frozen header rows */
+export function buildMultiSheetXlsxBuffer(
+  sheets: { name: string; columns: string[]; rows: Record<string, SqlValue>[] }[]
 ): Buffer {
-  const safeSheet = sheetName.replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Sheet1'
+  const safeSheets = (sheets.length > 0 ? sheets : [{ name: 'Sheet1', columns: [], rows: [] }]).map((s, idx) => ({
+    ...s,
+    safeName: (s.name.replace(/[\\/?*[\]:]/g, '_').slice(0, 28) || `Sheet${idx + 1}`) + (sheets.length > 1 ? `_${idx + 1}` : '')
+  }))
   const colLetter = (idx: number): string => {
     let s = ''
     let n = idx
@@ -152,54 +154,62 @@ export function buildXlsxBuffer(
     return s
   }
 
-  const rowXmls: string[] = []
-  const headerCells = columns
-    .map((c, i) => `<c r="${colLetter(i)}1" t="inlineStr"><is><t>${escapeXml(c)}</t></is></c>`)
-    .join('')
-  rowXmls.push(`<row r="1">${headerCells}</row>`)
+  const zipEntries: { name: string; content: Buffer }[] = []
+  const sheetTags: string[] = []
+  const relTags: string[] = []
+  const contentTypeOverrides: string[] = [
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+  ]
 
-  rows.forEach((row, rIdx) => {
-    const rNum = rIdx + 2
-    const cells = columns
-      .map((c, cIdx) => {
-        const val = row[c]
-        if (val === null || val === undefined) return ''
-        if (typeof val === 'number' && Number.isFinite(val)) {
-          return `<c r="${colLetter(cIdx)}${rNum}"><v>${val}</v></c>`
-        }
-        return `<c r="${colLetter(cIdx)}${rNum}" t="inlineStr"><is><t>${escapeXml(String(val))}</t></is></c>`
-      })
+  safeSheets.forEach((s, sIdx) => {
+    const num = sIdx + 1
+    const rowXmls: string[] = []
+    const headerCells = s.columns
+      .map((c, i) => `<c r="${colLetter(i)}1" t="inlineStr"><is><t>${escapeXml(c)}</t></is></c>`)
       .join('')
-    rowXmls.push(`<row r="${rNum}">${cells}</row>`)
-  })
-
-  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    rowXmls.push(`<row r="1">${headerCells}</row>`)
+    s.rows.forEach((row, rIdx) => {
+      const rNum = rIdx + 2
+      const cells = s.columns
+        .map((c, cIdx) => {
+          const val = row[c]
+          if (val === null || val === undefined) return ''
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            return `<c r="${colLetter(cIdx)}${rNum}"><v>${val}</v></c>`
+          }
+          return `<c r="${colLetter(cIdx)}${rNum}" t="inlineStr"><is><t>${escapeXml(String(val))}</t></is></c>`
+        })
+        .join('')
+      rowXmls.push(`<row r="${rNum}">${cells}</row>`)
+    })
+    const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
   <sheetData>${rowXmls.join('')}</sheetData>
 </worksheet>`
+    zipEntries.push({ name: `xl/worksheets/sheet${num}.xml`, content: Buffer.from(sheetXml, 'utf8') })
+    sheetTags.push(`<sheet name="${escapeXml(s.safeName.slice(0, 31))}" sheetId="${num}" r:id="rId${num}"/>`)
+    relTags.push(`<Relationship Id="rId${num}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${num}.xml"/>`)
+    contentTypeOverrides.push(`<Override PartName="/xl/worksheets/sheet${num}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`)
+  })
 
   const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets><sheet name="${escapeXml(safeSheet)}" sheetId="1" r:id="rId1"/></sheets>
+  <sheets>${sheetTags.join('')}</sheets>
 </workbook>`
-
   const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  ${relTags.join('\n  ')}
 </Relationships>`
-
   const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>`
-
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  ${contentTypeOverrides.join('\n  ')}
 </Types>`
 
   return createZipBuffer([
@@ -207,8 +217,17 @@ export function buildXlsxBuffer(
     { name: '_rels/.rels', content: Buffer.from(rootRels, 'utf8') },
     { name: 'xl/workbook.xml', content: Buffer.from(workbookXml, 'utf8') },
     { name: 'xl/_rels/workbook.xml.rels', content: Buffer.from(workbookRels, 'utf8') },
-    { name: 'xl/worksheets/sheet1.xml', content: Buffer.from(sheetXml, 'utf8') }
+    ...zipEntries
   ])
+}
+
+/** F053: Pure Node.js OOXML .xlsx generator with frozen header row */
+export function buildXlsxBuffer(
+  sheetName: string,
+  columns: string[],
+  rows: Record<string, SqlValue>[]
+): Buffer {
+  return buildMultiSheetXlsxBuffer([{ name: sheetName, columns, rows }])
 }
 
 /**
@@ -355,7 +374,16 @@ export class DataPipelineService {
     }
 
     const pushRow = async (record: Record<string, SqlValue>): Promise<void> => {
-      const vals = sourceCols.map((sc) => formatSqlLiteral(record[sc] ?? null)).join(', ')
+      const vals = sourceCols
+        .map((sc) => {
+          let v: SqlValue = record[sc] ?? null
+          if (typeof v === 'string') {
+            if (req.transforms?.trim) v = v.trim()
+            if (req.transforms?.emptyToNull && v === '') v = null
+          }
+          return formatSqlLiteral(v)
+        })
+        .join(', ')
       batch.push(`INSERT INTO ${tbl} (${colListSql}) VALUES (${vals});`)
       if (batch.length >= batchSize) await flush()
     }
@@ -391,12 +419,16 @@ export class DataPipelineService {
     return { rowsImported, rowsFailed, errorSamples, durationMs: Date.now() - start }
   }
 
-  /** F052: Streaming large SQL script execution with byte offset checkpointing */
-  async runScriptStream(req: ScriptRunRequest): Promise<ScriptRunResult> {
+  /** F052 + O052: Streaming large SQL script execution with byte offset checkpointing & progress events */
+  async runScriptStream(
+    req: ScriptRunRequest,
+    onProgress?: (ev: ScriptProgressEvent) => void
+  ): Promise<ScriptRunResult> {
     const start = Date.now()
     const config = this.connections.getConfig(req.connectionId)
     if (config.readOnly) throw new Error('Blocked: Connection is Read-Only.')
     const driver = await this.connections.ensureConnected(req.connectionId)
+    const totalBytes = Math.max(1, statSync(req.filePath).size)
     const stream = createReadStream(req.filePath, { encoding: 'utf8', start: req.startOffset ?? 0 })
     const rl = readline.createInterface({ input: stream, crlfDelay: Infinity })
 
@@ -404,7 +436,23 @@ export class DataPipelineService {
     let bytesRead = req.startOffset ?? 0
     let statementsExecuted = 0
     let statementsFailed = 0
+    let lastEmit = 0
     const errors: string[] = []
+
+    const emitProgress = (force = false): void => {
+      if (!onProgress) return
+      const now = Date.now()
+      if (!force && now - lastEmit < 150) return
+      lastEmit = now
+      onProgress({
+        filePath: req.filePath,
+        statementsExecuted,
+        statementsFailed,
+        bytesRead: Math.min(bytesRead, totalBytes),
+        totalBytes,
+        percent: Math.min(100, Math.round((bytesRead / totalBytes) * 100))
+      })
+    }
 
     const execStmt = async (stmt: string): Promise<void> => {
       const trimmed = stmt.trim()
@@ -417,9 +465,11 @@ export class DataPipelineService {
           schema: req.schema
         })
         statementsExecuted++
+        emitProgress()
       } catch (err) {
         statementsFailed++
         if (errors.length < 30) errors.push(err instanceof Error ? err.message : String(err))
+        emitProgress()
         if (!req.skipErrors) throw err
       }
     }
@@ -437,6 +487,7 @@ export class DataPipelineService {
     if (buffer.trim()) {
       for (const s of splitSqlStatements(buffer)) await execStmt(s)
     }
+    emitProgress(true)
 
     return {
       statementsExecuted,
@@ -605,6 +656,18 @@ export class DataPipelineService {
       if (/(date|time)/.test(t)) return new Date(Date.now() - Math.floor(Math.random() * 86400000 * 365)).toISOString().slice(0, 19).replace('T', ' ')
       if (/(json)/.test(t)) return JSON.stringify({ index: idx, tag: statuses[idx % statuses.length] })
       return `sample_${colName}_${idx}`
+    }
+
+    // O056: Preview 5 sample mock rows before inserting
+    if (req.previewOnly) {
+      const previewRows: Record<string, SqlValue>[] = []
+      const previewCount = Math.min(Math.max(req.rowCount, 1), 10)
+      for (let i = 0; i < previewCount; i++) {
+        const row: Record<string, SqlValue> = {}
+        for (const c of writableCols) row[c.name] = genVal(c.name, c.dataType, i)
+        previewRows.push(row)
+      }
+      return { rowsInserted: 0, durationMs: Date.now() - start, previewRows }
     }
 
     let inserted = 0

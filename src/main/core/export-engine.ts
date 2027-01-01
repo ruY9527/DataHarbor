@@ -2,7 +2,7 @@ import { createWriteStream, writeFileSync } from 'node:fs'
 import type { ExportRequest, ExportResult, SqlValue } from '@shared/types'
 import { formatSqlLiteral, qualifyTable, quoteIdent } from '../drivers/base'
 import { ConnectionManager } from './connection-manager'
-import { buildXlsxBuffer } from './data-pipeline'
+import { buildMultiSheetXlsxBuffer } from './data-pipeline'
 
 function escapeCsvCell(value: SqlValue): string {
   if (value === null || value === undefined) return ''
@@ -40,27 +40,41 @@ export class ExportEngine {
 
     const tableNameSql = req.target ? qualifyTable(req.target, driver.type) : 'exported_table'
 
-    // F053: Native OOXML .xlsx export
+    // F053 + O053: Native OOXML .xlsx export (supports multi-table multi-sheet)
     if (req.format === 'xlsx') {
-      let cols: string[] = []
-      const collected: Record<string, SqlValue>[] = []
-      const rowsExported = await driver.streamQueryRows(
-        {
-          sql,
-          database: req.database ?? req.target?.database,
-          schema: req.schema ?? req.target?.schema,
-          batchSize
-        },
-        (columns, rows) => {
-          if (cols.length === 0) cols = columns
-          for (const r of rows) collected.push(r)
+      const sheets: { name: string; columns: string[]; rows: Record<string, SqlValue>[] }[] = []
+      let totalRows = 0
+      const collectOne = async (sheetName: string, querySql: string): Promise<void> => {
+        let cols: string[] = []
+        const collected: Record<string, SqlValue>[] = []
+        const cnt = await driver.streamQueryRows(
+          {
+            sql: querySql,
+            database: req.database ?? req.target?.database,
+            schema: req.schema ?? req.target?.schema,
+            batchSize
+          },
+          (columns, rows) => {
+            if (cols.length === 0) cols = columns
+            for (const r of rows) collected.push(r)
+          }
+        )
+        totalRows += cnt
+        sheets.push({ name: sheetName, columns: cols, rows: collected })
+      }
+      await collectOne(req.target?.table || 'Export', sql)
+      const db = req.database ?? req.target?.database ?? ''
+      for (const extraTable of req.extraTables ?? []) {
+        if (extraTable && extraTable !== req.target?.table) {
+          const extraSql = `SELECT * FROM ${qualifyTable({ database: db, schema: req.schema ?? req.target?.schema, table: extraTable }, driver.type)}`
+          await collectOne(extraTable, extraSql)
         }
-      )
-      const xlsxBuf = buildXlsxBuffer(req.target?.table || 'Export', cols, collected)
+      }
+      const xlsxBuf = buildMultiSheetXlsxBuffer(sheets)
       writeFileSync(req.filePath, xlsxBuf)
       return {
         filePath: req.filePath,
-        rowsExported,
+        rowsExported: totalRows,
         bytesWritten: xlsxBuf.length,
         durationMs: Date.now() - start
       }
