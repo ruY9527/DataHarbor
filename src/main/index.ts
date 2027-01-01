@@ -1,0 +1,115 @@
+import { app, BrowserWindow, shell } from 'electron'
+import { join } from 'node:path'
+import { electronApp, is, optimizer } from '@electron-toolkit/utils'
+import { LocalStore } from './storage/local-store'
+import { electronVault } from './storage/vault'
+import { MetadataCache } from './core/metadata-cache'
+import { TunnelManager } from './core/tunnel-manager'
+import { ConnectionManager } from './core/connection-manager'
+import { QueryExecutor } from './core/query-executor'
+import { ExportEngine } from './core/export-engine'
+import { SchemaDiffService } from './core/schema-diff'
+import { ErGraphBuilder } from './core/er-builder'
+import { AiAssistantService } from './core/ai-assistant'
+import { StandaloneHttpServer } from './core/http-server'
+import { registerIpcHandlers } from './ipc'
+
+let mainWindow: BrowserWindow | null = null
+let store: LocalStore | null = null
+let connections: ConnectionManager | null = null
+let httpServer: StandaloneHttpServer | null = null
+
+function createWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 680,
+    show: false,
+    title: 'DataHarbor',
+    backgroundColor: '#0f172a',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+
+  win.on('ready-to-show', () => {
+    win.show()
+  })
+
+  win.webContents.setWindowOpenHandler((details) => {
+    void shell.openExternal(details.url)
+    return { action: 'deny' }
+  })
+
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+
+  return win
+}
+
+app.whenReady().then(() => {
+  electronApp.setAppUserModelId('com.dataharbor.app')
+
+  app.on('browser-window-created', (_event, window) => {
+    optimizer.watchWindowShortcuts(window)
+  })
+
+  const dbPath = join(app.getPath('userData'), 'dataharbor.db')
+  store = new LocalStore(dbPath, electronVault)
+  const cache = new MetadataCache()
+  const tunnels = new TunnelManager()
+  connections = new ConnectionManager(store, cache, tunnels)
+  const executor = new QueryExecutor(connections, store)
+  const exporter = new ExportEngine(connections)
+  const schemaDiff = new SchemaDiffService(connections)
+  const erBuilder = new ErGraphBuilder(connections)
+  const ai = new AiAssistantService(store)
+  httpServer = new StandaloneHttpServer(connections, executor, store)
+
+  registerIpcHandlers({
+    store,
+    cache,
+    connections,
+    executor,
+    exporter,
+    schemaDiff,
+    erBuilder,
+    ai,
+    httpServer,
+    getWindow: () => mainWindow
+  })
+
+  connections.startHeartbeat(60000)
+  const settings = store.getSettings()
+  if (settings.httpServerEnabled) {
+    void httpServer.start(settings.httpServerPort).catch(() => undefined)
+  }
+
+  mainWindow = createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      mainWindow = createWindow()
+    }
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit()
+  }
+})
+
+app.on('before-quit', () => {
+  void httpServer?.stop()
+  void connections?.disconnectAll()
+  store?.close()
+})
