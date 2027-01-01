@@ -1,10 +1,14 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   FileCode2,
   Table2,
   Wrench,
   Share2,
   GitCompare,
+  Activity,
+  BarChart3,
+  Database,
+  Lock,
   X,
   Plus,
   CheckCircle2,
@@ -24,6 +28,9 @@ import { ResultGrid } from './components/grid/ResultGrid'
 import { TableDesigner } from './components/designer/TableDesigner'
 import { ErDiagramTab } from './components/tools/ErDiagramTab'
 import { SchemaDiffTab } from './components/tools/SchemaDiffTab'
+import { OpsMonitorTab } from './components/tools/OpsMonitorTab'
+import { AnalyticsTab } from './components/tools/AnalyticsTab'
+import { FeatureHubModal } from './components/tools/FeatureHubModal'
 import { GlobalModals } from './components/tools/Modals'
 import { cn } from './lib/utils'
 
@@ -33,7 +40,11 @@ const TAB_ICON: Record<TabType, React.ReactNode> = {
   ddl: <FileCode2 className="w-3.5 h-3.5 text-violet-400 shrink-0" />,
   designer: <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />,
   er: <Share2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />,
-  diff: <GitCompare className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+  diff: <GitCompare className="w-3.5 h-3.5 text-indigo-400 shrink-0" />,
+  ops: <Activity className="w-3.5 h-3.5 text-rose-400 shrink-0" />,
+  dashboard: <BarChart3 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />,
+  redis: <Database className="w-3.5 h-3.5 text-red-400 shrink-0" />,
+  analytics: <BarChart3 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
 }
 
 export const App: React.FC = () => {
@@ -45,13 +56,45 @@ export const App: React.FC = () => {
     closeTab,
     openSqlTab,
     setModal,
+    settings,
     toasts,
     dismissToast
   } = useWorkbenchStore()
 
+  // F018: App Master Password Lock Overlay
+  const [appLocked, setAppLocked] = useState(false)
+  const [unlockInput, setUnlockInput] = useState('')
+  const [unlockError, setUnlockError] = useState('')
+
   useEffect(() => {
     void init()
+    void window.api.security.lockStatus().then((st) => {
+      if (st.hasMasterPassword) setAppLocked(true)
+    })
   }, [init])
+
+  // Idle auto-lock timer
+  useEffect(() => {
+    const mins = settings.lockTimeoutMinutes || 0
+    if (mins <= 0) return
+    let timer: ReturnType<typeof setTimeout>
+    const reset = (): void => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        void window.api.security.lockStatus().then((st) => {
+          if (st.hasMasterPassword) setAppLocked(true)
+        })
+      }, mins * 60 * 1000)
+    }
+    reset()
+    window.addEventListener('mousemove', reset)
+    window.addEventListener('keydown', reset)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('mousemove', reset)
+      window.removeEventListener('keydown', reset)
+    }
+  }, [settings.lockTimeoutMinutes])
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -59,6 +102,9 @@ export const App: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setModal('commandPalette')
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault()
+        setModal('featureHub')
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         openSqlTab()
@@ -145,6 +191,10 @@ export const App: React.FC = () => {
               <TableDesigner tab={activeTab} />
             ) : activeTab.tabType === 'er' ? (
               <ErDiagramTab tab={activeTab} />
+            ) : activeTab.tabType === 'ops' ? (
+              <OpsMonitorTab />
+            ) : activeTab.tabType === 'analytics' || activeTab.tabType === 'dashboard' ? (
+              <AnalyticsTab />
             ) : (
               <SchemaDiffTab />
             )}
@@ -157,6 +207,55 @@ export const App: React.FC = () => {
       <StatusBar />
       <ConnectionModal />
       <GlobalModals />
+      <FeatureHubModal />
+
+      {/* F018: Master Password App Lock Overlay */}
+      {appLocked && (
+        <div className="fixed inset-0 z-[100] bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-80 rounded-xl border dh-border-strong dh-surface p-5 shadow-2xl space-y-3 text-center">
+            <div className="w-10 h-10 mx-auto rounded-full bg-amber-500/15 text-amber-400 flex items-center justify-center">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div className="font-semibold text-sm">DataHarbor Locked</div>
+            <input
+              type="password"
+              autoFocus
+              value={unlockInput}
+              onChange={(e) => {
+                setUnlockInput(e.target.value)
+                setUnlockError('')
+              }}
+              onKeyDown={async (e) => {
+                if (e.key !== 'Enter') return
+                const ok = await window.api.security.verifyMasterPassword(unlockInput)
+                if (ok) {
+                  setAppLocked(false)
+                  setUnlockInput('')
+                } else {
+                  setUnlockError('Incorrect master password.')
+                }
+              }}
+              placeholder="Enter Master Password"
+              className="w-full px-3 py-2 rounded border dh-border dh-editor text-xs"
+            />
+            {unlockError && <div className="text-xs text-rose-400">{unlockError}</div>}
+            <button
+              onClick={async () => {
+                const ok = await window.api.security.verifyMasterPassword(unlockInput)
+                if (ok) {
+                  setAppLocked(false)
+                  setUnlockInput('')
+                } else {
+                  setUnlockError('Incorrect master password.')
+                }
+              }}
+              className="w-full py-2 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+            >
+              Unlock Workbench
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Floating Toast Notifications — top-center so toolbar feedback is impossible to miss */}
       {toasts.length > 0 && (

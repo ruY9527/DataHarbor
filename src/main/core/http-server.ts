@@ -1,15 +1,19 @@
+import crypto from 'node:crypto'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
-import type { ConnectionConfig, HttpServerStatus, QueryRequest } from '@shared/types'
+import type { AppSettings, AuditLogEntry, ConnectionConfig, HttpServerStatus, QueryRequest } from '@shared/types'
+import { isReadOnlySql } from '../drivers/base'
 import { ConnectionManager } from './connection-manager'
 import { QueryExecutor } from './query-executor'
 
 export interface HttpServerConfigProvider {
   listConnections(): ConnectionConfig[]
+  getSettings(): AppSettings
+  recordAuditLog(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): AuditLogEntry
 }
 
 /**
- * Optional standalone pure Node.js HTTP API wrapper around `core/` + `drivers/`.
- * Demonstrates clean Electron-free separation for future intranet Web deployment.
+ * F096: Standalone pure Node.js HTTP API wrapper around `core/` + `drivers/`
+ * with Bearer Token Auth, Read-Only RBAC enforcement, and Audit Logging.
  */
 export class StandaloneHttpServer {
   private server: http.Server | null = null
@@ -29,10 +33,13 @@ export class StandaloneHttpServer {
   }
 
   getStatus(): HttpServerStatus {
+    const settings = this.store.getSettings()
     return {
       running: Boolean(this.server),
       port: this.port,
-      url: this.server ? `http://127.0.0.1:${this.port}` : undefined
+      url: this.server ? `http://127.0.0.1:${this.port}` : undefined,
+      authEnabled: Boolean(settings.httpServerAuthToken),
+      readOnly: Boolean(settings.httpServerReadOnly)
     }
   }
 
@@ -63,9 +70,19 @@ export class StandaloneHttpServer {
   private sendJson(res: ServerResponse, status: number, payload: unknown): void {
     res.writeHead(status, {
       'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': 'http://127.0.0.1'
+      'Access-Control-Allow-Origin': 'http://127.0.0.1',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization'
     })
     res.end(JSON.stringify(payload))
+  }
+
+  private verifyAuth(req: IncomingMessage): boolean {
+    const expected = this.store.getSettings().httpServerAuthToken?.trim()
+    if (!expected) return true
+    const header = req.headers.authorization || ''
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    if (!token || token.length !== expected.length) return false
+    return crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected))
   }
 
   private async readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -80,9 +97,22 @@ export class StandaloneHttpServer {
 
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url || '/', `http://127.0.0.1:${this.port}`)
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': 'http://127.0.0.1',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+      })
+      res.end()
+      return
+    }
     try {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         this.sendJson(res, 200, { ok: true, service: 'dataharbor-core', port: this.port })
+        return
+      }
+      if (!this.verifyAuth(req)) {
+        this.sendJson(res, 401, { error: 'Unauthorized: invalid or missing Bearer token.' })
         return
       }
       if (req.method === 'GET' && url.pathname === '/api/connections') {
@@ -92,14 +122,36 @@ export class StandaloneHttpServer {
       if (req.method === 'POST' && url.pathname === '/api/query') {
         const body = await this.readBody(req)
         const connectionId = String(body.connectionId ?? '')
+        const sql = String(body.sql ?? '')
+        if (this.store.getSettings().httpServerReadOnly && !isReadOnlySql(sql)) {
+          this.store.recordAuditLog({
+            connectionId,
+            connectionName: 'HTTP API',
+            action: 'http.query',
+            detail: `Blocked mutating SQL in Web Read-Only mode: ${sql.slice(0, 120)}`,
+            status: 'blocked',
+            durationMs: 0
+          })
+          this.sendJson(res, 403, { error: 'Forbidden: HTTP Server is in Read-Only RBAC mode.' })
+          return
+        }
         const queryReq: QueryRequest = {
           queryId: String(body.queryId ?? `http-${Date.now()}`),
-          sql: String(body.sql ?? ''),
+          sql,
           database: body.database ? String(body.database) : undefined,
           schema: body.schema ? String(body.schema) : undefined,
           limit: typeof body.limit === 'number' ? body.limit : 1000
         }
+        const start = Date.now()
         const result = await this.executor.execute(connectionId, queryReq)
+        this.store.recordAuditLog({
+          connectionId,
+          connectionName: 'HTTP API',
+          action: 'http.query',
+          detail: sql.slice(0, 200),
+          status: 'ok',
+          durationMs: Date.now() - start
+        })
         this.sendJson(res, 200, result)
         return
       }

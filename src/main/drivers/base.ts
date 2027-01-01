@@ -51,18 +51,24 @@ export interface DbDriver {
 }
 
 export function quoteIdent(name: string, dialect: DbType): string {
-  if (dialect === 'mysql') {
+  if (dialect === 'mysql' || dialect === 'mariadb' || dialect === 'tidb' || dialect === 'clickhouse') {
     return `\`${name.replace(/`/g, '``')}\``
+  }
+  if (dialect === 'mssql') {
+    return `[${name.replace(/]/g, ']]')}]`
   }
   return `"${name.replace(/"/g, '""')}"`
 }
 
 export function qualifyTable(ref: TableRef, dialect: DbType): string {
-  if (dialect === 'postgres') {
-    const schema = ref.schema || 'public'
+  if (dialect === 'postgres' || dialect === 'mssql' || dialect === 'oracle') {
+    const schema = ref.schema || (dialect === 'mssql' ? 'dbo' : 'public')
     return `${quoteIdent(schema, dialect)}.${quoteIdent(ref.table, dialect)}`
   }
-  if (dialect === 'mysql' && ref.database) {
+  if (
+    (dialect === 'mysql' || dialect === 'mariadb' || dialect === 'tidb' || dialect === 'clickhouse') &&
+    ref.database
+  ) {
     return `${quoteIdent(ref.database, dialect)}.${quoteIdent(ref.table, dialect)}`
   }
   return quoteIdent(ref.table, dialect)
@@ -129,9 +135,11 @@ export function hasExplicitLimit(sql: string): boolean {
   return /\bLIMIT\s+\d+/i.test(cleaned) || /\bFETCH\s+(FIRST|NEXT)\s+\d+/i.test(cleaned)
 }
 
+/** F031: Smart SQL statement splitter supporting strings, comments, and DELIMITER */
 export function splitSqlStatements(sql: string): string[] {
   const out: string[] = []
   let current = ''
+  let delimiter = ';'
   let inSingle = false
   let inDouble = false
   let inBacktick = false
@@ -157,6 +165,15 @@ export function splitSqlStatements(sql: string): string[] {
       continue
     }
     if (!inSingle && !inDouble && !inBacktick) {
+      // Handle DELIMITER directive at line start
+      if ((i === 0 || sql[i - 1] === '\n') && /^DELIMITER\s+(\S+)/i.test(sql.slice(i))) {
+        const match = sql.slice(i).match(/^DELIMITER\s+(\S+)[^\n]*/i)
+        if (match) {
+          delimiter = match[1]
+          i += match[0].length - 1
+          continue
+        }
+      }
       if (ch === '-' && next === '-') {
         current += ch + next
         i++
@@ -190,10 +207,11 @@ export function splitSqlStatements(sql: string): string[] {
       current += ch
       continue
     }
-    if (ch === ';' && !inSingle && !inDouble && !inBacktick) {
+    if (!inSingle && !inDouble && !inBacktick && sql.startsWith(delimiter, i)) {
       const trimmed = current.trim()
       if (trimmed) out.push(trimmed)
       current = ''
+      i += delimiter.length - 1
       continue
     }
     current += ch
@@ -201,6 +219,20 @@ export function splitSqlStatements(sql: string): string[] {
   const tail = current.trim()
   if (tail) out.push(tail)
   return out
+}
+
+/** F032: Substitute :param / {{var}} placeholders safely */
+export function bindSqlParameters(sql: string, params?: Record<string, SqlValue>): string {
+  if (!params || Object.keys(params).length === 0) return sql
+  let result = sql.replace(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, (_m, name: string) => {
+    if (name in params) return formatSqlLiteral(params[name] ?? null)
+    return _m
+  })
+  result = result.replace(/(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)/g, (_m, name: string) => {
+    if (name in params) return formatSqlLiteral(params[name] ?? null)
+    return _m
+  })
+  return result
 }
 
 export function buildStandardMutationSql(

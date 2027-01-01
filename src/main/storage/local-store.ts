@@ -4,32 +4,78 @@ import type {
   AiConfig,
   AiConfigInput,
   AppSettings,
+  AuditLogEntry,
   ConnectionConfig,
   ConnectionGroup,
   ConnectionInput,
   ConnectionSecret,
+  DashboardConfig,
   DbType,
   EnvTag,
+  FavoriteObject,
+  IamAuthConfig,
+  ProxyConfig,
   QueryHistoryEntry,
   SavedSnippet,
+  ScheduledJob,
   SshConfig,
   SslConfig,
-  TabRecord
+  TabRecord,
+  TabSnapshot,
+  WorkspaceSnapshot
 } from '@shared/types'
 import type { SecretVault } from './vault'
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
+  locale: 'zh-CN',
+  density: 'comfortable',
+  fontFamily: 'JetBrains Mono, Consolas, monospace',
+  fontSize: 13,
+  keymapPreset: 'default',
+  vimMode: false,
   defaultLimit: 1000,
   queryTimeoutMs: 30000,
   httpServerEnabled: false,
-  httpServerPort: 17890
+  httpServerPort: 17890,
+  httpServerReadOnly: false,
+  lockTimeoutMinutes: 0,
+  maskingRules: [
+    { id: 'mask-phone', name: 'Phone Number', columnPattern: '(phone|mobile|tel)', strategy: 'phone', enabled: false },
+    { id: 'mask-email', name: 'Email Address', columnPattern: '(email|mail)', strategy: 'email', enabled: false },
+    { id: 'mask-idcard', name: 'ID Card / SSN', columnPattern: '(id_card|ssn|passport)', strategy: 'partial', enabled: false },
+    { id: 'mask-secret', name: 'Tokens & Secrets', columnPattern: '(password|secret|token|api_key)', strategy: 'full', enabled: true }
+  ]
 }
 
-const DEFAULT_AI_CONFIG: { enabled: boolean; baseUrl: string; model: string } = {
+const DEFAULT_AI_CONFIG: {
+  enabled: boolean
+  provider: AiConfig['provider']
+  baseUrl: string
+  model: string
+  schemaOnlyGuard: boolean
+  previewPromptBeforeSend: boolean
+} = {
   enabled: false,
+  provider: 'openai',
   baseUrl: 'https://api.openai.com/v1',
-  model: 'gpt-4o-mini'
+  model: 'gpt-4o-mini',
+  schemaOnlyGuard: true,
+  previewPromptBeforeSend: false
+}
+
+const DEFAULT_PORTS: Record<DbType, number> = {
+  mysql: 3306,
+  mariadb: 3306,
+  tidb: 4000,
+  postgres: 5432,
+  sqlite: 0,
+  duckdb: 0,
+  redis: 6379,
+  clickhouse: 8123,
+  mongodb: 27017,
+  mssql: 1433,
+  oracle: 1521
 }
 
 interface RawConnectionRow {
@@ -47,9 +93,13 @@ interface RawConnectionRow {
   read_only: number
   ssl_config_json: string | null
   ssh_config_json: string | null
+  proxy_config_json?: string | null
+  iam_config_json?: string | null
   encrypted_password: string | null
   encrypted_ssh_password: string | null
   encrypted_ssh_passphrase: string | null
+  encrypted_proxy_password?: string | null
+  encrypted_iam_secret?: string | null
   created_at: number
   updated_at: number
 }
@@ -147,9 +197,87 @@ export class LocalStore {
         value TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id TEXT PRIMARY KEY,
+        connection_id TEXT,
+        connection_name TEXT NOT NULL DEFAULT '',
+        action TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'ok',
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS favorite_objects (
+        id TEXT PRIMARY KEY,
+        connection_id TEXT NOT NULL,
+        database_name TEXT NOT NULL,
+        schema_name TEXT,
+        object_name TEXT NOT NULL,
+        object_type TEXT NOT NULL,
+        tag TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS tab_snapshots (
+        id TEXT PRIMARY KEY,
+        tab_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        sql_content TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS scheduled_jobs (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        database_name TEXT NOT NULL,
+        job_type TEXT NOT NULL,
+        cron_expr TEXT NOT NULL,
+        target_path TEXT NOT NULL,
+        sql_text TEXT,
+        retention_count INTEGER NOT NULL DEFAULT 5,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        last_run_at INTEGER,
+        last_status TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS dashboards (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        cards_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS workspaces (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        tabs_json TEXT NOT NULL,
+        active_tab_id TEXT,
+        updated_at INTEGER NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_history_executed_at ON query_history(executed_at DESC);
       CREATE INDEX IF NOT EXISTS idx_connections_group ON connections(group_id);
+      CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_logs(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_snapshots_tab ON tab_snapshots(tab_id, created_at DESC);
     `)
+
+    // Non-destructive column migrations for existing v1.0 databases
+    const extraCols = [
+      'ALTER TABLE connections ADD COLUMN proxy_config_json TEXT',
+      'ALTER TABLE connections ADD COLUMN iam_config_json TEXT',
+      'ALTER TABLE connections ADD COLUMN encrypted_proxy_password TEXT',
+      'ALTER TABLE connections ADD COLUMN encrypted_iam_secret TEXT'
+    ]
+    for (const ddl of extraCols) {
+      try {
+        this.db.exec(ddl)
+      } catch {
+        // column already exists
+      }
+    }
 
     const countRow = this.db.prepare('SELECT COUNT(*) as cnt FROM saved_snippets').get() as {
       cnt: number
@@ -260,6 +388,8 @@ export class LocalStore {
       readOnly: row.read_only === 1,
       sslConfig: safeJsonParse<SslConfig>(row.ssl_config_json),
       sshConfig: safeJsonParse<SshConfig>(row.ssh_config_json),
+      proxyConfig: safeJsonParse<ProxyConfig>(row.proxy_config_json ?? null),
+      iamConfig: safeJsonParse<IamAuthConfig>(row.iam_config_json ?? null),
       hasPassword: Boolean(row.encrypted_password),
       hasSshSecret: Boolean(row.encrypted_ssh_password || row.encrypted_ssh_passphrase),
       createdAt: row.created_at,
@@ -284,13 +414,15 @@ export class LocalStore {
   getConnectionSecret(id: string): ConnectionSecret {
     const row = this.db
       .prepare(
-        'SELECT encrypted_password, encrypted_ssh_password, encrypted_ssh_passphrase FROM connections WHERE id = ?'
+        'SELECT encrypted_password, encrypted_ssh_password, encrypted_ssh_passphrase, encrypted_proxy_password, encrypted_iam_secret FROM connections WHERE id = ?'
       )
       .get(id) as
       | {
           encrypted_password: string | null
           encrypted_ssh_password: string | null
           encrypted_ssh_passphrase: string | null
+          encrypted_proxy_password: string | null
+          encrypted_iam_secret: string | null
         }
       | undefined
     if (!row) return {}
@@ -301,6 +433,12 @@ export class LocalStore {
         : undefined,
       sshPassphrase: row.encrypted_ssh_passphrase
         ? this.vault.decrypt(row.encrypted_ssh_passphrase)
+        : undefined,
+      proxyPassword: row.encrypted_proxy_password
+        ? this.vault.decrypt(row.encrypted_proxy_password)
+        : undefined,
+      iamSecretKey: row.encrypted_iam_secret
+        ? this.vault.decrypt(row.encrypted_iam_secret)
         : undefined
     }
   }
@@ -314,7 +452,7 @@ export class LocalStore {
           | undefined)
       : undefined
 
-    const defaultPort = input.dbType === 'postgres' ? 5432 : input.dbType === 'mysql' ? 3306 : 0
+    const defaultPort = DEFAULT_PORTS[input.dbType] ?? 0
     const keepSecrets = Boolean(input.keepExistingSecrets && existing)
 
     const encPassword =
@@ -339,6 +477,20 @@ export class LocalStore {
         : keepSecrets
           ? existing?.encrypted_ssh_passphrase ?? null
           : existing?.encrypted_ssh_passphrase ?? null
+
+    const encProxyPassword =
+      input.proxyPassword !== undefined && input.proxyPassword !== ''
+        ? this.vault.encrypt(input.proxyPassword)
+        : keepSecrets
+          ? existing?.encrypted_proxy_password ?? null
+          : existing?.encrypted_proxy_password ?? null
+
+    const encIamSecret =
+      input.iamSecretKey !== undefined && input.iamSecretKey !== ''
+        ? this.vault.encrypt(input.iamSecretKey)
+        : keepSecrets
+          ? existing?.encrypted_iam_secret ?? null
+          : existing?.encrypted_iam_secret ?? null
 
     const envTag: EnvTag = input.envTag ?? 'local'
     const defaultColor =
@@ -367,9 +519,13 @@ export class LocalStore {
             read_only = ?,
             ssl_config_json = ?,
             ssh_config_json = ?,
+            proxy_config_json = ?,
+            iam_config_json = ?,
             encrypted_password = ?,
             encrypted_ssh_password = ?,
             encrypted_ssh_passphrase = ?,
+            encrypted_proxy_password = ?,
+            encrypted_iam_secret = ?,
             updated_at = ?
           WHERE id = ?
         `)
@@ -387,9 +543,13 @@ export class LocalStore {
           input.readOnly ? 1 : 0,
           input.sslConfig ? JSON.stringify(input.sslConfig) : null,
           input.sshConfig ? JSON.stringify(input.sshConfig) : null,
+          input.proxyConfig ? JSON.stringify(input.proxyConfig) : null,
+          input.iamConfig ? JSON.stringify(input.iamConfig) : null,
           encPassword,
           encSshPassword,
           encSshPassphrase,
+          encProxyPassword,
+          encIamSecret,
           now,
           id
         )
@@ -399,9 +559,11 @@ export class LocalStore {
           INSERT INTO connections (
             id, group_id, name, db_type, host, port, username, default_db, file_path,
             env_tag, color, read_only, ssl_config_json, ssh_config_json,
+            proxy_config_json, iam_config_json,
             encrypted_password, encrypted_ssh_password, encrypted_ssh_passphrase,
+            encrypted_proxy_password, encrypted_iam_secret,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           id,
@@ -418,9 +580,13 @@ export class LocalStore {
           input.readOnly ? 1 : 0,
           input.sslConfig ? JSON.stringify(input.sslConfig) : null,
           input.sshConfig ? JSON.stringify(input.sshConfig) : null,
+          input.proxyConfig ? JSON.stringify(input.proxyConfig) : null,
+          input.iamConfig ? JSON.stringify(input.iamConfig) : null,
           encPassword,
           encSshPassword,
           encSshPassphrase,
+          encProxyPassword,
+          encIamSecret,
           now,
           now
         )
@@ -653,9 +819,12 @@ export class LocalStore {
       .get('ai_api_key_enc') as { value: string } | undefined
     return {
       enabled: Boolean(cfg.enabled),
+      provider: cfg.provider || 'openai',
       baseUrl: cfg.baseUrl || DEFAULT_AI_CONFIG.baseUrl,
       model: cfg.model || DEFAULT_AI_CONFIG.model,
-      hasApiKey: Boolean(encKey?.value)
+      hasApiKey: Boolean(encKey?.value),
+      schemaOnlyGuard: cfg.schemaOnlyGuard ?? true,
+      previewPromptBeforeSend: Boolean(cfg.previewPromptBeforeSend)
     }
   }
 
@@ -668,10 +837,14 @@ export class LocalStore {
   }
 
   saveAiConfig(input: AiConfigInput): AiConfig {
+    const current = this.getAiConfig()
     this.setSetting('ai_config', {
       enabled: input.enabled,
+      provider: input.provider ?? current.provider,
       baseUrl: input.baseUrl.trim() || DEFAULT_AI_CONFIG.baseUrl,
-      model: input.model.trim() || DEFAULT_AI_CONFIG.model
+      model: input.model.trim() || DEFAULT_AI_CONFIG.model,
+      schemaOnlyGuard: input.schemaOnlyGuard ?? current.schemaOnlyGuard,
+      previewPromptBeforeSend: input.previewPromptBeforeSend ?? current.previewPromptBeforeSend
     })
     if (input.apiKey !== undefined && input.apiKey !== '') {
       const enc = this.vault.encrypt(input.apiKey)
@@ -684,5 +857,307 @@ export class LocalStore {
       this.db.prepare('DELETE FROM app_settings WHERE key = ?').run('ai_api_key_enc')
     }
     return this.getAiConfig()
+  }
+
+  // ---- F018: Master Password ----
+  getMasterPasswordHash(): string | null {
+    return this.getSetting<string | null>('master_password_hash', null)
+  }
+
+  setMasterPasswordHash(hash: string | null): void {
+    if (hash === null) {
+      this.db.prepare('DELETE FROM app_settings WHERE key = ?').run('master_password_hash')
+    } else {
+      this.setSetting('master_password_hash', hash)
+    }
+  }
+
+  // ---- F019: Audit Logs ----
+  recordAuditLog(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): AuditLogEntry {
+    const id = randomUUID()
+    const createdAt = Date.now()
+    this.db
+      .prepare(
+        'INSERT INTO audit_logs (id, connection_id, connection_name, action, detail, status, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        id,
+        entry.connectionId,
+        entry.connectionName,
+        entry.action,
+        entry.detail,
+        entry.status,
+        entry.durationMs,
+        createdAt
+      )
+    return { id, ...entry, createdAt }
+  }
+
+  listAuditLogs(search?: string, limit = 300): AuditLogEntry[] {
+    const safeLimit = Math.min(Math.max(limit, 1), 2000)
+    type AuditRow = {
+      id: string
+      connection_id: string | null
+      connection_name: string
+      action: string
+      detail: string
+      status: string
+      duration_ms: number
+      created_at: number
+    }
+    const rows =
+      search && search.trim()
+        ? (this.db
+            .prepare(
+              'SELECT * FROM audit_logs WHERE action LIKE ? OR detail LIKE ? OR connection_name LIKE ? ORDER BY created_at DESC LIMIT ?'
+            )
+            .all(`%${search.trim()}%`, `%${search.trim()}%`, `%${search.trim()}%`, safeLimit) as AuditRow[])
+        : (this.db
+            .prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?')
+            .all(safeLimit) as AuditRow[])
+    return rows.map((r) => ({
+      id: r.id,
+      connectionId: r.connection_id,
+      connectionName: r.connection_name,
+      action: r.action,
+      detail: r.detail,
+      status: r.status as AuditLogEntry['status'],
+      durationMs: r.duration_ms,
+      createdAt: r.created_at
+    }))
+  }
+
+  // ---- F027: Favorites ----
+  listFavorites(): FavoriteObject[] {
+    const rows = this.db
+      .prepare('SELECT * FROM favorite_objects ORDER BY created_at DESC')
+      .all() as {
+      id: string
+      connection_id: string
+      database_name: string
+      schema_name: string | null
+      object_name: string
+      object_type: string
+      tag: string | null
+      created_at: number
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      connectionId: r.connection_id,
+      database: r.database_name,
+      schema: r.schema_name ?? undefined,
+      objectName: r.object_name,
+      objectType: r.object_type as FavoriteObject['objectType'],
+      tag: r.tag ?? undefined,
+      createdAt: r.created_at
+    }))
+  }
+
+  toggleFavorite(fav: Omit<FavoriteObject, 'id' | 'createdAt'>): FavoriteObject[] {
+    const existing = this.db
+      .prepare(
+        'SELECT id FROM favorite_objects WHERE connection_id = ? AND database_name = ? AND object_name = ? AND object_type = ?'
+      )
+      .get(fav.connectionId, fav.database, fav.objectName, fav.objectType) as { id: string } | undefined
+    if (existing) {
+      this.db.prepare('DELETE FROM favorite_objects WHERE id = ?').run(existing.id)
+    } else {
+      this.db
+        .prepare(
+          'INSERT INTO favorite_objects (id, connection_id, database_name, schema_name, object_name, object_type, tag, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+        .run(
+          randomUUID(),
+          fav.connectionId,
+          fav.database,
+          fav.schema ?? null,
+          fav.objectName,
+          fav.objectType,
+          fav.tag ?? null,
+          Date.now()
+        )
+    }
+    return this.listFavorites()
+  }
+
+  // ---- F038: Tab Snapshots ----
+  listSnapshots(tabId: string): TabSnapshot[] {
+    const rows = this.db
+      .prepare('SELECT * FROM tab_snapshots WHERE tab_id = ? ORDER BY created_at DESC LIMIT 50')
+      .all(tabId) as { id: string; tab_id: string; title: string; sql_content: string; created_at: number }[]
+    return rows.map((r) => ({
+      id: r.id,
+      tabId: r.tab_id,
+      title: r.title,
+      sqlContent: r.sql_content,
+      createdAt: r.created_at
+    }))
+  }
+
+  saveSnapshot(tabId: string, title: string, sqlContent: string): TabSnapshot {
+    const id = randomUUID()
+    const createdAt = Date.now()
+    this.db
+      .prepare('INSERT INTO tab_snapshots (id, tab_id, title, sql_content, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, tabId, title, sqlContent, createdAt)
+    return { id, tabId, title, sqlContent, createdAt }
+  }
+
+  // ---- F059: Scheduled Jobs ----
+  listScheduledJobs(): ScheduledJob[] {
+    const rows = this.db
+      .prepare('SELECT * FROM scheduled_jobs ORDER BY created_at DESC')
+      .all() as {
+      id: string
+      name: string
+      connection_id: string
+      database_name: string
+      job_type: string
+      cron_expr: string
+      target_path: string
+      sql_text: string | null
+      retention_count: number
+      enabled: number
+      last_run_at: number | null
+      last_status: string | null
+      created_at: number
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      connectionId: r.connection_id,
+      database: r.database_name,
+      jobType: r.job_type as ScheduledJob['jobType'],
+      cronExpr: r.cron_expr,
+      targetPath: r.target_path,
+      sql: r.sql_text ?? undefined,
+      retentionCount: r.retention_count,
+      enabled: r.enabled === 1,
+      lastRunAt: r.last_run_at,
+      lastStatus: r.last_status,
+      createdAt: r.created_at
+    }))
+  }
+
+  saveScheduledJob(job: Omit<ScheduledJob, 'id' | 'createdAt'> & { id?: string }): ScheduledJob {
+    const id = job.id ?? randomUUID()
+    const now = Date.now()
+    const existing = this.db.prepare('SELECT created_at FROM scheduled_jobs WHERE id = ?').get(id) as
+      | { created_at: number }
+      | undefined
+    if (existing) {
+      this.db
+        .prepare(
+          'UPDATE scheduled_jobs SET name=?, connection_id=?, database_name=?, job_type=?, cron_expr=?, target_path=?, sql_text=?, retention_count=?, enabled=?, last_run_at=?, last_status=? WHERE id=?'
+        )
+        .run(
+          job.name,
+          job.connectionId,
+          job.database,
+          job.jobType,
+          job.cronExpr,
+          job.targetPath,
+          job.sql ?? null,
+          job.retentionCount,
+          job.enabled ? 1 : 0,
+          job.lastRunAt ?? null,
+          job.lastStatus ?? null,
+          id
+        )
+      return { ...job, id, createdAt: existing.created_at }
+    }
+    this.db
+      .prepare(
+        'INSERT INTO scheduled_jobs (id, name, connection_id, database_name, job_type, cron_expr, target_path, sql_text, retention_count, enabled, last_run_at, last_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(
+        id,
+        job.name,
+        job.connectionId,
+        job.database,
+        job.jobType,
+        job.cronExpr,
+        job.targetPath,
+        job.sql ?? null,
+        job.retentionCount,
+        job.enabled ? 1 : 0,
+        job.lastRunAt ?? null,
+        job.lastStatus ?? null,
+        now
+      )
+    return { ...job, id, createdAt: now }
+  }
+
+  deleteScheduledJob(id: string): void {
+    this.db.prepare('DELETE FROM scheduled_jobs WHERE id = ?').run(id)
+  }
+
+  // ---- F062: Dashboards ----
+  listDashboards(): DashboardConfig[] {
+    const rows = this.db.prepare('SELECT * FROM dashboards ORDER BY updated_at DESC').all() as {
+      id: string
+      name: string
+      cards_json: string
+      updated_at: number
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      cards: safeJsonParse(r.cards_json) ?? [],
+      updatedAt: r.updated_at
+    }))
+  }
+
+  saveDashboard(dash: Omit<DashboardConfig, 'id' | 'updatedAt'> & { id?: string }): DashboardConfig {
+    const id = dash.id ?? randomUUID()
+    const updatedAt = Date.now()
+    this.db
+      .prepare(
+        'INSERT INTO dashboards (id, name, cards_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, cards_json=excluded.cards_json, updated_at=excluded.updated_at'
+      )
+      .run(id, dash.name, JSON.stringify(dash.cards), updatedAt)
+    return { id, name: dash.name, cards: dash.cards, updatedAt }
+  }
+
+  deleteDashboard(id: string): void {
+    this.db.prepare('DELETE FROM dashboards WHERE id = ?').run(id)
+  }
+
+  // ---- F092: Workspaces ----
+  listWorkspaces(): WorkspaceSnapshot[] {
+    const rows = this.db.prepare('SELECT * FROM workspaces ORDER BY updated_at DESC').all() as {
+      id: string
+      name: string
+      tabs_json: string
+      active_tab_id: string | null
+      updated_at: number
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      tabs: safeJsonParse(r.tabs_json) ?? [],
+      activeTabId: r.active_tab_id,
+      updatedAt: r.updated_at
+    }))
+  }
+
+  saveWorkspace(ws: Omit<WorkspaceSnapshot, 'id' | 'updatedAt'> & { id?: string }): WorkspaceSnapshot {
+    const id = ws.id ?? randomUUID()
+    const updatedAt = Date.now()
+    this.db
+      .prepare(
+        'INSERT INTO workspaces (id, name, tabs_json, active_tab_id, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, tabs_json=excluded.tabs_json, active_tab_id=excluded.active_tab_id, updated_at=excluded.updated_at'
+      )
+      .run(id, ws.name, JSON.stringify(ws.tabs), ws.activeTabId, updatedAt)
+    return { id, name: ws.name, tabs: ws.tabs, activeTabId: ws.activeTabId, updatedAt }
+  }
+
+  deleteWorkspace(id: string): void {
+    this.db.prepare('DELETE FROM workspaces WHERE id = ?').run(id)
+  }
+
+  // Keep unused type imports referenced cleanly for proxy/iam extensions
+  getExtraConnectionConfig(config: ConnectionConfig): { proxy?: ProxyConfig; iam?: IamAuthConfig } {
+    return { proxy: config.proxyConfig, iam: config.iamConfig }
   }
 }

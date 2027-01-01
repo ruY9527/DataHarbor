@@ -1,7 +1,8 @@
-import { createWriteStream } from 'node:fs'
+import { createWriteStream, writeFileSync } from 'node:fs'
 import type { ExportRequest, ExportResult, SqlValue } from '@shared/types'
 import { formatSqlLiteral, qualifyTable, quoteIdent } from '../drivers/base'
 import { ConnectionManager } from './connection-manager'
+import { buildXlsxBuffer } from './data-pipeline'
 
 function escapeCsvCell(value: SqlValue): string {
   if (value === null || value === undefined) return ''
@@ -38,6 +39,33 @@ export class ExportEngine {
     }
 
     const tableNameSql = req.target ? qualifyTable(req.target, driver.type) : 'exported_table'
+
+    // F053: Native OOXML .xlsx export
+    if (req.format === 'xlsx') {
+      let cols: string[] = []
+      const collected: Record<string, SqlValue>[] = []
+      const rowsExported = await driver.streamQueryRows(
+        {
+          sql,
+          database: req.database ?? req.target?.database,
+          schema: req.schema ?? req.target?.schema,
+          batchSize
+        },
+        (columns, rows) => {
+          if (cols.length === 0) cols = columns
+          for (const r of rows) collected.push(r)
+        }
+      )
+      const xlsxBuf = buildXlsxBuffer(req.target?.table || 'Export', cols, collected)
+      writeFileSync(req.filePath, xlsxBuf)
+      return {
+        filePath: req.filePath,
+        rowsExported,
+        bytesWritten: xlsxBuf.length,
+        durationMs: Date.now() - start
+      }
+    }
+
     const stream = createWriteStream(req.filePath, { encoding: 'utf8' })
     let bytesWritten = 0
     let wroteHeader = false
@@ -82,6 +110,9 @@ export class ExportEngine {
               parts.push(`${prefix}${JSON.stringify(row)}`)
             }
             await writeChunk(parts.join(''))
+          } else if (req.format === 'ndjson' || req.format === 'parquet_json') {
+            const lines = rows.map((row) => JSON.stringify(row))
+            await writeChunk(`${lines.join('\n')}\n`)
           } else if (req.format === 'sql') {
             const colList = columns.map((c) => quoteIdent(c, driver.type)).join(', ')
             const lines = rows.map((row) => {

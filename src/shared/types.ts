@@ -1,20 +1,56 @@
-export type DbType = 'mysql' | 'sqlite' | 'postgres'
+export type DbType =
+  | 'mysql'
+  | 'sqlite'
+  | 'postgres'
+  | 'redis'
+  | 'mongodb'
+  | 'mssql'
+  | 'clickhouse'
+  | 'duckdb'
+  | 'oracle'
+  | 'mariadb'
+  | 'tidb'
 
 export type EnvTag = 'local' | 'dev' | 'staging' | 'prod'
 
+export type ThemePreset = 'dark' | 'light' | 'nord' | 'tokyo-night' | 'github-light'
+export type AppLocale = 'zh-CN' | 'en-US' | 'ja-JP'
+export type KeymapPreset = 'default' | 'navicat' | 'datagrip'
+
+/** F010: Expanded driver capability matrix */
 export interface DriverCapabilities {
   hasSchemas: boolean
   supportsTransactions: boolean
   supportsCancelQuery: boolean
   supportsExplainJson: boolean
+  supportsExplainAnalyze?: boolean
+  supportsViews?: boolean
+  supportsRoutines?: boolean
+  supportsTriggers?: boolean
+  supportsEvents?: boolean
+  supportsSequences?: boolean
+  supportsSavepoints?: boolean
+  supportsSessions?: boolean
+  isKeyValue?: boolean
+  isDocument?: boolean
+  supportsStreamingCursor?: boolean
 }
 
 export interface SslConfig {
   enabled: boolean
+  mode?: 'require' | 'verify-ca' | 'verify-full'
   rejectUnauthorized?: boolean
   ca?: string
   cert?: string
   key?: string
+}
+
+export interface SshJumpHost {
+  host: string
+  port: number
+  username: string
+  authType: 'password' | 'privateKey' | 'agent'
+  privateKeyPath?: string
 }
 
 export interface SshConfig {
@@ -22,8 +58,28 @@ export interface SshConfig {
   host: string
   port: number
   username: string
-  authType: 'password' | 'privateKey'
+  authType: 'password' | 'privateKey' | 'agent'
   privateKeyPath?: string
+  jumpHosts?: SshJumpHost[]
+  useAgent?: boolean
+}
+
+/** F013: HTTP / SOCKS5 proxy config */
+export interface ProxyConfig {
+  enabled: boolean
+  type: 'http' | 'socks5'
+  host: string
+  port: number
+  username?: string
+}
+
+/** F015: Cloud IAM / Dynamic Token auth */
+export interface IamAuthConfig {
+  enabled: boolean
+  provider: 'aws_rds' | 'gcp_cloudsql' | 'azure_ad' | 'custom_token'
+  region?: string
+  accessKeyId?: string
+  tokenEndpoint?: string
 }
 
 export interface ConnectionGroup {
@@ -48,6 +104,8 @@ export interface ConnectionConfig {
   readOnly: boolean
   sslConfig?: SslConfig
   sshConfig?: SshConfig
+  proxyConfig?: ProxyConfig
+  iamConfig?: IamAuthConfig
   hasPassword?: boolean
   hasSshSecret?: boolean
   createdAt: number
@@ -69,9 +127,13 @@ export interface ConnectionInput {
   readOnly?: boolean
   sslConfig?: SslConfig
   sshConfig?: SshConfig
+  proxyConfig?: ProxyConfig
+  iamConfig?: IamAuthConfig
   password?: string
   sshPassword?: string
   sshPassphrase?: string
+  proxyPassword?: string
+  iamSecretKey?: string
   keepExistingSecrets?: boolean
 }
 
@@ -79,6 +141,8 @@ export interface ConnectionSecret {
   password?: string
   sshPassword?: string
   sshPassphrase?: string
+  proxyPassword?: string
+  iamSecretKey?: string
 }
 
 export interface ConnectionStatusInfo {
@@ -101,7 +165,18 @@ export interface DatabaseMeta {
   collation?: string
 }
 
-export type DbObjectType = 'table' | 'view'
+export type DbObjectType =
+  | 'table'
+  | 'view'
+  | 'materialized_view'
+  | 'procedure'
+  | 'function'
+  | 'trigger'
+  | 'event'
+  | 'sequence'
+  | 'type'
+  | 'collection'
+  | 'key'
 
 export interface ObjectMeta {
   name: string
@@ -109,6 +184,8 @@ export interface ObjectMeta {
   schema?: string
   rowCountEstimate?: number
   comment?: string
+  definition?: string
+  extra?: Record<string, SqlValue>
 }
 
 export interface TableRef {
@@ -126,6 +203,7 @@ export interface ColumnMeta {
   isAutoIncrement: boolean
   comment?: string
   ordinalPosition: number
+  generatedExpression?: string
 }
 
 export interface IndexMeta {
@@ -170,6 +248,7 @@ export interface QueryRequest {
   schema?: string
   limit?: number
   allowUnsafe?: boolean
+  params?: Record<string, SqlValue>
 }
 
 export interface QueryResult {
@@ -187,6 +266,12 @@ export interface QueryResult {
   message?: string
   planJson?: unknown
   executedSql: string
+}
+
+/** F041: Multi-statement execution result */
+export interface MultiQueryResult {
+  results: QueryResult[]
+  totalDurationMs: number
 }
 
 export interface PageRequest {
@@ -221,7 +306,17 @@ export interface CommitMutationsResult {
   durationMs: number
 }
 
-export type TabType = 'sql' | 'table' | 'ddl' | 'designer' | 'er' | 'diff'
+export type TabType =
+  | 'sql'
+  | 'table'
+  | 'ddl'
+  | 'designer'
+  | 'er'
+  | 'diff'
+  | 'ops'
+  | 'dashboard'
+  | 'redis'
+  | 'analytics'
 
 export interface TabRecord {
   id: string
@@ -235,6 +330,7 @@ export interface TabRecord {
   cursorPos: number
   sortOrder: number
   updatedAt: number
+  filePath?: string
 }
 
 export type QueryHistoryStatus = 'success' | 'error' | 'cancelled'
@@ -260,7 +356,7 @@ export interface SavedSnippet {
   updatedAt: number
 }
 
-export type ExportFormat = 'csv' | 'json' | 'sql'
+export type ExportFormat = 'csv' | 'json' | 'sql' | 'xlsx' | 'ndjson' | 'parquet_json'
 
 export interface ExportRequest {
   connectionId: string
@@ -286,6 +382,9 @@ export interface ExplainPlanNode {
   detail: string
   cost?: number | null
   rows?: number | null
+  actualRows?: number | null
+  actualTimeMs?: number | null
+  warning?: string
   extra?: Record<string, SqlValue>
   children: ExplainPlanNode[]
 }
@@ -305,6 +404,10 @@ export interface TableDesignerChange {
   columns: ColumnMeta[]
   indexes: IndexMeta[]
   droppedColumns?: string[]
+  foreignKeys?: ForeignKeyMeta[]
+  checkConstraints?: { name: string; expression: string }[]
+  tableComment?: string
+  partitionClause?: string
 }
 
 export interface ColumnDiff {
@@ -351,6 +454,7 @@ export interface ErTableNode {
   columns: ColumnMeta[]
   x: number
   y: number
+  group?: string
 }
 
 export interface ErRelationEdge {
@@ -360,6 +464,7 @@ export interface ErRelationEdge {
   targetTable: string
   targetColumn: string
   constraintName: string
+  virtual?: boolean
 }
 
 export interface ErGraphData {
@@ -369,22 +474,38 @@ export interface ErGraphData {
   edges: ErRelationEdge[]
 }
 
+export type AiProviderType = 'openai' | 'gemini' | 'claude' | 'deepseek' | 'ollama' | 'custom'
+
 export interface AiConfig {
   enabled: boolean
+  provider: AiProviderType
   baseUrl: string
   model: string
   hasApiKey: boolean
+  schemaOnlyGuard: boolean
+  previewPromptBeforeSend: boolean
 }
 
 export interface AiConfigInput {
   enabled: boolean
+  provider?: AiProviderType
   baseUrl: string
   model: string
   apiKey?: string
   keepExistingKey?: boolean
+  schemaOnlyGuard?: boolean
+  previewPromptBeforeSend?: boolean
 }
 
-export type AiAssistMode = 'generate_sql' | 'diagnose_error' | 'optimize_index'
+export type AiAssistMode =
+  | 'generate_sql'
+  | 'diagnose_error'
+  | 'optimize_index'
+  | 'ask_data'
+  | 'generate_comments'
+  | 'review_change'
+  | 'generate_mock_sql'
+  | 'chat'
 
 export interface AiAssistRequest {
   mode: AiAssistMode
@@ -393,31 +514,59 @@ export interface AiAssistRequest {
   schemaContext?: string
   sql?: string
   errorMessage?: string
+  explainText?: string
+  conversationHistory?: { role: 'user' | 'assistant'; content: string }[]
+  previewOnly?: boolean
 }
 
 export interface AiAssistResponse {
   content: string
   suggestedSql?: string
   provider: string
+  redactedPromptPreview?: string
+  riskLevel?: 'low' | 'medium' | 'high'
+}
+
+/** F017: Sensitive field masking rule */
+export interface MaskingRule {
+  id: string
+  name: string
+  columnPattern: string
+  strategy: 'full' | 'partial' | 'email' | 'phone' | 'hash'
+  enabled: boolean
 }
 
 export interface AppSettings {
-  theme: 'dark' | 'light'
+  theme: ThemePreset
+  locale: AppLocale
+  density: 'compact' | 'comfortable'
+  fontFamily: string
+  fontSize: number
+  keymapPreset: KeymapPreset
+  vimMode: boolean
   defaultLimit: number
   queryTimeoutMs: number
   httpServerEnabled: boolean
   httpServerPort: number
+  httpServerAuthToken?: string
+  httpServerReadOnly?: boolean
+  lockTimeoutMinutes: number
+  maskingRules: MaskingRule[]
+  sqlWorkspaceDir?: string
 }
 
 export interface AutocompleteSchema {
   tables: Record<string, string[]>
   databases: string[]
+  foreignKeys?: { table: string; column: string; refTable: string; refColumn: string }[]
 }
 
 export interface HttpServerStatus {
   running: boolean
   port: number
   url?: string
+  authEnabled?: boolean
+  readOnly?: boolean
 }
 
 export interface ExportedConnectionConfig {
@@ -436,6 +585,453 @@ export interface ExportedConnectionConfig {
   redacted: true
 }
 
+/** F014: SSL Certificate Info */
+export interface SslCertificateInfo {
+  subject: string
+  issuer: string
+  validFrom: string
+  validTo: string
+  fingerprint256: string
+  daysRemaining: number
+  expired: boolean
+}
+
+/** F012: Discovered ~/.ssh/config host */
+export interface DiscoveredSshHost {
+  alias: string
+  hostName: string
+  port: number
+  user: string
+  identityFile?: string
+  proxyJump?: string
+}
+
+/** F016: Dangerous SQL analysis */
+export interface DangerousSqlCheck {
+  isDangerous: boolean
+  riskLevel: 'safe' | 'warn' | 'critical'
+  reasons: string[]
+  affectedTables: string[]
+  requiresTableConfirmation: boolean
+}
+
+/** F018: App Lock state */
+export interface AppLockState {
+  hasMasterPassword: boolean
+  locked: boolean
+}
+
+/** F019: Audit log entry */
+export interface AuditLogEntry {
+  id: string
+  connectionId: string | null
+  connectionName: string
+  action: string
+  detail: string
+  status: 'ok' | 'blocked' | 'error'
+  durationMs: number
+  createdAt: number
+}
+
+/** F026: Global object search item */
+export interface GlobalSearchItem {
+  connectionId: string
+  connectionName: string
+  database: string
+  schema?: string
+  objectName: string
+  objectType: DbObjectType | 'column'
+  parentTable?: string
+  comment?: string
+}
+
+/** F027: Favorite database object */
+export interface FavoriteObject {
+  id: string
+  connectionId: string
+  database: string
+  schema?: string
+  objectName: string
+  objectType: DbObjectType
+  tag?: string
+  createdAt: number
+}
+
+/** F028: Table storage stats */
+export interface TableStorageStats {
+  database: string
+  table: string
+  rowCount: number
+  dataSizeBytes: number
+  indexSizeBytes: number
+  totalSizeBytes: number
+  engine?: string
+  charset?: string
+  collation?: string
+  autoIncrement?: number | null
+  updatedAt?: string | null
+}
+
+/** F029: Code generation targets */
+export type CodeGenLanguage =
+  | 'sql_select'
+  | 'sql_insert'
+  | 'sql_update'
+  | 'sql_delete'
+  | 'typescript'
+  | 'prisma'
+  | 'drizzle'
+  | 'go'
+  | 'java'
+  | 'python_pydantic'
+  | 'python_sqlalchemy'
+
+/** F030: Dependency info */
+export interface ObjectDependency {
+  sourceName: string
+  sourceType: DbObjectType
+  targetName: string
+  targetType: DbObjectType
+  relation: 'foreign_key' | 'view_ref' | 'trigger_on'
+  detail?: string
+}
+
+/** F034: SQL lint diagnostic */
+export interface SqlLintIssue {
+  line: number
+  column: number
+  severity: 'error' | 'warning' | 'info'
+  rule: string
+  message: string
+}
+
+/** F038: Editor local snapshot */
+export interface TabSnapshot {
+  id: string
+  tabId: string
+  title: string
+  sqlContent: string
+  createdAt: number
+}
+
+/** F050: Transaction state */
+export interface TransactionSessionState {
+  connectionId: string
+  active: boolean
+  savepoints: string[]
+  pendingStatements: number
+}
+
+/** F051: Streaming import */
+export interface ImportPreviewResult {
+  filePath: string
+  format: 'csv' | 'tsv' | 'json' | 'ndjson'
+  delimiter: string
+  columns: string[]
+  sampleRows: Record<string, SqlValue>[]
+  inferredTypes: Record<string, string>
+  estimatedTotalRows: number
+}
+
+export interface ImportRequest {
+  connectionId: string
+  target: TableRef
+  filePath: string
+  format: 'csv' | 'tsv' | 'json' | 'ndjson'
+  delimiter?: string
+  columnMapping: Record<string, string>
+  batchSize?: number
+  skipErrors?: boolean
+}
+
+export interface ImportResult {
+  rowsImported: number
+  rowsFailed: number
+  errorSamples: string[]
+  durationMs: number
+}
+
+/** F052: Streaming SQL script runner */
+export interface ScriptRunRequest {
+  connectionId: string
+  filePath: string
+  database?: string
+  schema?: string
+  skipErrors?: boolean
+  startOffset?: number
+}
+
+export interface ScriptRunResult {
+  statementsExecuted: number
+  statementsFailed: number
+  lastByteOffset: number
+  errors: string[]
+  durationMs: number
+}
+
+/** F055: Backup & Restore */
+export interface BackupRequest {
+  connectionId: string
+  database: string
+  filePath: string
+  tables?: string[]
+  schemaOnly?: boolean
+  dataOnly?: boolean
+  compressGzip?: boolean
+}
+
+export interface BackupResult {
+  filePath: string
+  method: string
+  bytesWritten: number
+  durationMs: number
+}
+
+/** F056: Cross-DB Data Sync */
+export interface DataSyncRequest {
+  sourceConnectionId: string
+  sourceTarget: TableRef
+  targetConnectionId: string
+  targetTarget: TableRef
+  mode: 'overwrite' | 'upsert' | 'incremental'
+  incrementalColumn?: string
+  batchSize?: number
+}
+
+export interface DataSyncResult {
+  rowsSynced: number
+  durationMs: number
+  mode: string
+}
+
+/** F057: Mock Data Generator */
+export interface MockDataRequest {
+  connectionId: string
+  target: TableRef
+  rowCount: number
+  columnGenerators?: Record<string, string>
+}
+
+export interface MockDataResult {
+  rowsInserted: number
+  durationMs: number
+}
+
+/** F058: Migration pair */
+export interface MigrationScriptPair {
+  name: string
+  style: 'flyway' | 'prisma' | 'goose'
+  upFilename: string
+  downFilename: string
+  upSql: string
+  downSql: string
+}
+
+/** F059: Scheduled local job */
+export interface ScheduledJob {
+  id: string
+  name: string
+  connectionId: string
+  database: string
+  jobType: 'backup' | 'export_sql'
+  cronExpr: string
+  targetPath: string
+  sql?: string
+  retentionCount: number
+  enabled: boolean
+  lastRunAt?: number | null
+  lastStatus?: string | null
+  createdAt: number
+}
+
+/** F062: SQL Dashboard */
+export interface DashboardCard {
+  id: string
+  title: string
+  connectionId: string
+  database: string
+  sql: string
+  chartType: 'table' | 'bar' | 'line' | 'area' | 'pie' | 'scatter' | 'kpi'
+  xKey?: string
+  yKey?: string
+  refreshSeconds?: number
+}
+
+export interface DashboardConfig {
+  id: string
+  name: string
+  cards: DashboardCard[]
+  updatedAt: number
+}
+
+/** F066: Data Profiling */
+export interface ColumnProfile {
+  columnName: string
+  dataType: string
+  totalCount: number
+  nullCount: number
+  nullRate: number
+  distinctCount: number
+  minValue: SqlValue
+  maxValue: SqlValue
+  avgValue?: number | null
+  topValues: { value: string; count: number }[]
+}
+
+/** F071-F080: Ops & Monitoring */
+export interface ActiveSessionInfo {
+  id: string
+  user: string
+  host: string
+  database: string
+  command: string
+  timeSeconds: number
+  state: string
+  sql: string
+}
+
+export interface PerformanceMetricsSnapshot {
+  timestamp: number
+  activeConnections: number
+  qps: number
+  tps: number
+  bufferHitRatio: number
+  lockWaits: number
+  uptimeSeconds: number
+  rawStats: Record<string, SqlValue>
+}
+
+export interface SlowQueryDigest {
+  digest: string
+  sampleSql: string
+  execCount: number
+  avgMs: number
+  maxMs: number
+  totalMs: number
+  rowsExaminedAvg: number
+}
+
+export interface LockWaitNode {
+  blockedPid: string
+  blockingPid: string
+  blockedSql: string
+  blockingSql: string
+  lockType: string
+  waitSeconds: number
+}
+
+export interface IndexHealthIssue {
+  table: string
+  severity: 'warn' | 'critical' | 'info'
+  category: 'duplicate' | 'redundant_prefix' | 'unused' | 'missing_pk' | 'unindexed_fk'
+  detail: string
+  suggestedDdl?: string
+}
+
+export interface TableBloatInfo {
+  database: string
+  table: string
+  dataBytes: number
+  freeBytes: number
+  bloatRatio: number
+  deadTuples?: number
+  suggestedAction: string
+}
+
+export interface ServerVariableItem {
+  name: string
+  value: string
+  category?: string
+}
+
+export interface ServerVariableDiff {
+  name: string
+  sourceValue: string | null
+  targetValue: string | null
+}
+
+export interface DbUserPrivilege {
+  user: string
+  host?: string
+  roles: string[]
+  privileges: string[]
+  isSuperuser: boolean
+}
+
+export interface ReplicationStatus {
+  role: 'primary' | 'replica' | 'standalone'
+  lagSeconds: number | null
+  position: string
+  details: Record<string, SqlValue>
+}
+
+export interface BenchmarkRequest {
+  connectionId: string
+  sql: string
+  database?: string
+  schema?: string
+  concurrency: number
+  iterations: number
+}
+
+export interface BenchmarkResult {
+  totalRuns: number
+  succeeded: number
+  failed: number
+  totalMs: number
+  qps: number
+  minMs: number
+  avgMs: number
+  p50Ms: number
+  p95Ms: number
+  p99Ms: number
+  maxMs: number
+}
+
+/** F092: Workspace snapshot */
+export interface WorkspaceSnapshot {
+  id: string
+  name: string
+  tabs: TabRecord[]
+  activeTabId: string | null
+  updatedAt: number
+}
+
+/** F095: Git SQL repo status */
+export interface GitStatusResult {
+  isRepo: boolean
+  branch: string
+  ahead: number
+  behind: number
+  files: { path: string; status: string }[]
+  lastOutput?: string
+}
+
+/** F097: Plugin manifest */
+export interface PluginManifest {
+  id: string
+  name: string
+  version: string
+  description: string
+  kind: 'exporter' | 'codegen' | 'formatter' | 'theme' | 'driver'
+  entryPath: string
+  enabled: boolean
+}
+
+/** F099: Diagnostic bundle & update info */
+export interface DiagnosticBundleResult {
+  filePath: string
+  sizeBytes: number
+  includedItems: string[]
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string
+  latestVersion: string
+  updateAvailable: boolean
+  releaseNotes: string
+}
+
 export interface DataHarborApi {
   connections: {
     listGroups: () => Promise<ConnectionGroup[]>
@@ -451,6 +1047,20 @@ export interface DataHarborApi {
     statuses: () => Promise<ConnectionStatusInfo[]>
     exportRedacted: () => Promise<string | null>
     pickSqliteFile: () => Promise<string | null>
+    parseUri: (uri: string) => Promise<Partial<ConnectionInput>>
+    inspectSsl: (host: string, port: number) => Promise<SslCertificateInfo>
+    discoverSshConfig: () => Promise<DiscoveredSshHost[]>
+    exportEncryptedBundle: (passphrase: string) => Promise<string | null>
+    importEncryptedBundle: (passphrase: string) => Promise<{ imported: number }>
+  }
+  security: {
+    checkDangerousSql: (connectionId: string, sql: string) => Promise<DangerousSqlCheck>
+    lockStatus: () => Promise<AppLockState>
+    setMasterPassword: (password: string | null) => Promise<AppLockState>
+    verifyMasterPassword: (password: string) => Promise<boolean>
+    listAuditLogs: (search?: string, limit?: number) => Promise<AuditLogEntry[]>
+    recordAudit: (entry: Omit<AuditLogEntry, 'id' | 'createdAt'>) => Promise<AuditLogEntry>
+    exportAuditLogs: () => Promise<string | null>
   }
   metadata: {
     listDatabases: (connectionId: string, refresh?: boolean) => Promise<DatabaseMeta[]>
@@ -460,6 +1070,11 @@ export interface DataHarborApi {
       schema?: string,
       refresh?: boolean
     ) => Promise<ObjectMeta[]>
+    listExtendedObjects: (
+      connectionId: string,
+      database: string,
+      schema?: string
+    ) => Promise<ObjectMeta[]>
     describeTable: (
       connectionId: string,
       target: TableRef,
@@ -468,9 +1083,30 @@ export interface DataHarborApi {
     getTableDdl: (connectionId: string, target: TableRef) => Promise<string>
     autocomplete: (connectionId: string, database: string, schema?: string) => Promise<AutocompleteSchema>
     invalidate: (connectionId: string) => Promise<void>
+    globalSearch: (query: string) => Promise<GlobalSearchItem[]>
+    listFavorites: () => Promise<FavoriteObject[]>
+    toggleFavorite: (fav: Omit<FavoriteObject, 'id' | 'createdAt'>) => Promise<FavoriteObject[]>
+    storageStats: (connectionId: string, database: string) => Promise<TableStorageStats[]>
+    generateCode: (
+      connectionId: string,
+      target: TableRef,
+      lang: CodeGenLanguage
+    ) => Promise<string>
+    dependencies: (connectionId: string, target: TableRef) => Promise<ObjectDependency[]>
+    sqliteAdmin: (
+      connectionId: string,
+      action: 'pragmas' | 'vacuum' | 'integrity_check' | 'wal_checkpoint' | 'fts5_list'
+    ) => Promise<QueryResult>
+    callRoutine: (
+      connectionId: string,
+      database: string,
+      routineName: string,
+      args: SqlValue[]
+    ) => Promise<QueryResult>
   }
   query: {
     execute: (connectionId: string, req: QueryRequest) => Promise<QueryResult>
+    executeMulti: (connectionId: string, req: QueryRequest) => Promise<MultiQueryResult>
     cancel: (connectionId: string, queryId: string) => Promise<boolean>
     fetchPage: (connectionId: string, req: PageRequest) => Promise<QueryResult>
     explain: (
@@ -487,10 +1123,76 @@ export interface DataHarborApi {
     commitMutations: (req: CommitMutationsRequest) => Promise<CommitMutationsResult>
     previewTableDdl: (connectionId: string, change: TableDesignerChange) => Promise<string[]>
     applyTableDdl: (connectionId: string, change: TableDesignerChange) => Promise<CommitMutationsResult>
+    convertDialect: (sql: string, from: DbType, to: DbType) => Promise<string>
+    lint: (sql: string, dialect: DbType) => Promise<SqlLintIssue[]>
+    txAction: (
+      connectionId: string,
+      action: 'begin' | 'commit' | 'rollback' | 'savepoint' | 'rollback_to',
+      savepointName?: string
+    ) => Promise<TransactionSessionState>
+    txState: (connectionId: string) => Promise<TransactionSessionState>
+    fkPreview: (
+      connectionId: string,
+      target: TableRef,
+      column: string,
+      value: SqlValue
+    ) => Promise<Record<string, SqlValue> | null>
+  }
+  files: {
+    openSql: () => Promise<{ filePath: string; content: string } | null>
+    saveSql: (content: string, filePath?: string) => Promise<string | null>
+    mountFolder: () => Promise<string | null>
+    listSqlFolder: (dirPath: string) => Promise<{ name: string; path: string }[]>
+    listSnapshots: (tabId: string) => Promise<TabSnapshot[]>
+    saveSnapshot: (tabId: string, title: string, sqlContent: string) => Promise<TabSnapshot>
   }
   export: {
     pickSavePath: (defaultName: string, format: ExportFormat) => Promise<string | null>
     run: (req: ExportRequest) => Promise<ExportResult>
+    pickImportFile: () => Promise<string | null>
+    previewImport: (filePath: string) => Promise<ImportPreviewResult>
+    runImport: (req: ImportRequest) => Promise<ImportResult>
+    runScriptStream: (req: ScriptRunRequest) => Promise<ScriptRunResult>
+    runBackup: (req: BackupRequest) => Promise<BackupResult>
+    runRestore: (connectionId: string, database: string, filePath: string) => Promise<ScriptRunResult>
+    runDataSync: (req: DataSyncRequest) => Promise<DataSyncResult>
+    runMockData: (req: MockDataRequest) => Promise<MockDataResult>
+    generateMigration: (
+      req: SchemaDiffRequest,
+      name: string,
+      style: 'flyway' | 'prisma' | 'goose'
+    ) => Promise<MigrationScriptPair>
+    listScheduledJobs: () => Promise<ScheduledJob[]>
+    saveScheduledJob: (job: Omit<ScheduledJob, 'id' | 'createdAt'> & { id?: string }) => Promise<ScheduledJob>
+    deleteScheduledJob: (id: string) => Promise<void>
+    runScheduledJobNow: (id: string) => Promise<string>
+  }
+  analytics: {
+    listDashboards: () => Promise<DashboardConfig[]>
+    saveDashboard: (dash: Omit<DashboardConfig, 'id' | 'updatedAt'> & { id?: string }) => Promise<DashboardConfig>
+    deleteDashboard: (id: string) => Promise<void>
+    generateDocs: (
+      connectionId: string,
+      database: string,
+      format: 'markdown' | 'html',
+      schema?: string
+    ) => Promise<string>
+    profileTable: (connectionId: string, target: TableRef) => Promise<ColumnProfile[]>
+  }
+  ops: {
+    listSessions: (connectionId: string) => Promise<ActiveSessionInfo[]>
+    killSession: (connectionId: string, sessionId: string) => Promise<boolean>
+    metrics: (connectionId: string) => Promise<PerformanceMetricsSnapshot>
+    slowQueries: (connectionId: string) => Promise<SlowQueryDigest[]>
+    locks: (connectionId: string) => Promise<LockWaitNode[]>
+    indexHealth: (connectionId: string, database: string, schema?: string) => Promise<IndexHealthIssue[]>
+    tableBloat: (connectionId: string, database: string) => Promise<TableBloatInfo[]>
+    optimizeTable: (connectionId: string, target: TableRef) => Promise<string>
+    serverVars: (connectionId: string) => Promise<ServerVariableItem[]>
+    serverVarsDiff: (sourceId: string, targetId: string) => Promise<ServerVariableDiff[]>
+    usersPrivileges: (connectionId: string) => Promise<DbUserPrivilege[]>
+    replication: (connectionId: string) => Promise<ReplicationStatus>
+    benchmark: (req: BenchmarkRequest) => Promise<BenchmarkResult>
   }
   tabs: {
     list: () => Promise<TabRecord[]>
@@ -511,8 +1213,26 @@ export interface DataHarborApi {
     aiGetConfig: () => Promise<AiConfig>
     aiSaveConfig: (input: AiConfigInput) => Promise<AiConfig>
     aiAssist: (req: AiAssistRequest) => Promise<AiAssistResponse>
+    aiSchemaRag: (
+      connectionId: string,
+      database: string,
+      question: string,
+      schema?: string
+    ) => Promise<{ matchedTables: string[]; schemaContext: string }>
     httpServerStatus: () => Promise<HttpServerStatus>
     httpServerToggle: (enable: boolean, port?: number) => Promise<HttpServerStatus>
+  }
+  ecosystem: {
+    listWorkspaces: () => Promise<WorkspaceSnapshot[]>
+    saveWorkspace: (ws: Omit<WorkspaceSnapshot, 'id' | 'updatedAt'> & { id?: string }) => Promise<WorkspaceSnapshot>
+    deleteWorkspace: (id: string) => Promise<void>
+    gitStatus: (dirPath: string) => Promise<GitStatusResult>
+    gitAction: (dirPath: string, action: 'pull' | 'push' | 'commit' | 'diff', message?: string) => Promise<string>
+    listPlugins: () => Promise<PluginManifest[]>
+    togglePlugin: (id: string, enabled: boolean) => Promise<PluginManifest[]>
+    scanPlugins: () => Promise<PluginManifest[]>
+    exportDiagnosticBundle: () => Promise<DiagnosticBundleResult | null>
+    checkUpdate: () => Promise<UpdateCheckResult>
   }
   settings: {
     get: () => Promise<AppSettings>

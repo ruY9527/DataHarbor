@@ -79,75 +79,91 @@ const ENGINE_CATALOG: EngineCatalogItem[] = [
   },
   {
     id: 'mariadb',
+    dbType: 'mariadb',
     name: 'MariaDB',
     subtitle: 'Relational · 3306',
     category: 'Relational',
     accent: '#06b6d4',
-    available: false
+    defaultPort: 3306,
+    defaultUser: 'root',
+    available: true
   },
   {
     id: 'sqlserver',
+    dbType: 'mssql',
     name: 'SQL Server',
     subtitle: 'Microsoft TDS · 1433',
     category: 'Relational',
     accent: '#ef4444',
-    available: false
+    defaultPort: 1433,
+    defaultUser: 'sa',
+    available: true
   },
   {
     id: 'oracle',
+    dbType: 'oracle',
     name: 'Oracle',
     subtitle: 'Enterprise OCI · 1521',
     category: 'Relational',
     accent: '#f97316',
-    available: false
+    defaultPort: 1521,
+    defaultUser: 'system',
+    available: true
   },
   {
     id: 'duckdb',
+    dbType: 'duckdb',
     name: 'DuckDB',
-    subtitle: 'In-process OLAP',
+    subtitle: 'In-process OLAP · CSV/JSON',
     category: 'Embedded',
     accent: '#eab308',
-    available: false
+    defaultPort: 0,
+    defaultUser: '',
+    available: true
   },
   {
     id: 'redis',
+    dbType: 'redis',
     name: 'Redis',
     subtitle: 'In-memory KV · 6379',
     category: 'NoSQL',
     accent: '#e11d48',
-    available: false
+    defaultPort: 6379,
+    defaultUser: '',
+    available: true
   },
   {
     id: 'mongodb',
+    dbType: 'mongodb',
     name: 'MongoDB',
     subtitle: 'Document store · 27017',
     category: 'NoSQL',
     accent: '#22c55e',
-    available: false
+    defaultPort: 27017,
+    defaultUser: '',
+    available: true
   },
   {
     id: 'clickhouse',
+    dbType: 'clickhouse',
     name: 'ClickHouse',
     subtitle: 'Columnar OLAP · 8123',
     category: 'Analytical',
     accent: '#f59e0b',
-    available: false
-  },
-  {
-    id: 'doris',
-    name: 'Apache Doris',
-    subtitle: 'Real-time OLAP · 9030',
-    category: 'Analytical',
-    accent: '#3b82f6',
-    available: false
+    defaultPort: 8123,
+    defaultUser: 'default',
+    available: true
   },
   {
     id: 'tidb',
+    dbType: 'tidb',
     name: 'TiDB',
     subtitle: 'Distributed SQL · 4000',
     category: 'Relational',
     accent: '#ec4899',
-    available: false
+    defaultPort: 4000,
+    defaultUser: 'root',
+    available: true
   }
 ]
 
@@ -186,7 +202,7 @@ export const ConnectionModal: React.FC = () => {
   const [sshUser, setSshUser] = useState(existing?.sshConfig?.username ?? '')
   const [sshPassword, setSshPassword] = useState('')
   const [sshKeyPath, setSshKeyPath] = useState(existing?.sshConfig?.privateKeyPath ?? '')
-  const [sshAuthType, setSshAuthType] = useState<'password' | 'privateKey'>(
+  const [sshAuthType, setSshAuthType] = useState<'password' | 'privateKey' | 'agent'>(
     existing?.sshConfig?.authType ?? 'password'
   )
 
@@ -206,11 +222,12 @@ export const ConnectionModal: React.FC = () => {
     setGroupId(editingConnection?.groupId ?? '')
     setHost(editingConnection?.host ?? '127.0.0.1')
     setPort(
-      editingConnection?.port || (initType === 'postgres' ? 5432 : initType === 'mysql' ? 3306 : 0)
+      editingConnection?.port ||
+        (ENGINE_CATALOG.find((e) => e.dbType === initType)?.defaultPort ?? 0)
     )
     setUsername(
       editingConnection?.username ??
-        (initType === 'postgres' ? 'postgres' : initType === 'mysql' ? 'root' : '')
+        (ENGINE_CATALOG.find((e) => e.dbType === initType)?.defaultUser ?? '')
     )
     setPassword('')
     setDefaultDb(editingConnection?.defaultDb ?? '')

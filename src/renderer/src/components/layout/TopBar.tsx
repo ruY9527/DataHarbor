@@ -13,9 +13,13 @@ import {
   Download,
   Plug,
   ChevronDown,
-  Table2
+  Table2,
+  Activity,
+  BarChart3,
+  Boxes
 } from 'lucide-react'
 import { useWorkbenchStore } from '../../stores/workbench'
+import { t } from '../../lib/i18n'
 
 interface RibbonBtnProps {
   icon: React.ReactNode
@@ -57,6 +61,8 @@ export const TopBar: React.FC = () => {
     openSqlTab,
     openDiffTab,
     openErTab,
+    openOpsTab,
+    openAnalyticsTab,
     openDesignerTab,
     openExportModal,
     setModal,
@@ -157,8 +163,26 @@ export const TopBar: React.FC = () => {
           }}
         />
         <RibbonBtn
+          icon={<Activity className="w-[18px] h-[18px] text-rose-400" />}
+          label={t(settings.locale, 'opsMonitor')}
+          title="Ops Monitoring & Diagnostics (F071-F080)"
+          onClick={() => openOpsTab()}
+        />
+        <RibbonBtn
+          icon={<BarChart3 className="w-[18px] h-[18px] text-cyan-400" />}
+          label={t(settings.locale, 'analytics')}
+          title="Charts, Dashboards, Profiling & Docs (F061-F070)"
+          onClick={() => openAnalyticsTab()}
+        />
+        <RibbonBtn
+          icon={<Boxes className="w-[18px] h-[18px] text-violet-400" />}
+          label={t(settings.locale, 'featureHub')}
+          title="Feature Hub: Search, Security, Import/Backup, Codegen, Plugins (Ctrl+P)"
+          onClick={() => setModal('featureHub')}
+        />
+        <RibbonBtn
           icon={<Sparkles className="w-[18px] h-[18px]" />}
-          label="AI Assist"
+          label={t(settings.locale, 'aiAssistant')}
           title="AI SQL Assistant"
           accent
           onClick={() => setModal('ai')}

@@ -17,9 +17,18 @@ import type {
   TabRecord,
   TabType,
   TableRef,
-  TableSchema
+  TableSchema,
+  WorkspaceSnapshot
 } from '@shared/types'
 import { genId } from '../lib/utils'
+
+function applyThemeAndDensity(settings: AppSettings): void {
+  const isDarkTheme =
+    settings.theme === 'dark' || settings.theme === 'nord' || settings.theme === 'tokyo-night'
+  document.documentElement.classList.toggle('dark', isDarkTheme)
+  document.documentElement.setAttribute('data-theme', settings.theme)
+  document.documentElement.classList.toggle('dh-compact', settings.density === 'compact')
+}
 
 export type BottomTab = 'messages' | 'history' | 'snippets' | 'explain'
 
@@ -30,6 +39,7 @@ export type ModalType =
   | 'settings'
   | 'ai'
   | 'export'
+  | 'featureHub'
 
 export interface ExportTargetContext {
   connectionId: string
@@ -146,6 +156,9 @@ interface WorkbenchState {
   openDesignerTab: (connectionId: string, ref: TableRef, isNew?: boolean) => void
   openErTab: (connectionId: string, database: string, schema?: string) => void
   openDiffTab: () => void
+  openOpsTab: () => void
+  openAnalyticsTab: () => void
+  restoreWorkspace: (ws: WorkspaceSnapshot) => void
   closeTab: (id: string) => void
   setActiveTab: (id: string) => void
   updateTabSql: (id: string, sql: string) => void
@@ -206,16 +219,28 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   settings: {
     theme: 'dark',
+    locale: 'zh-CN',
+    density: 'comfortable',
+    fontFamily: 'JetBrains Mono, Consolas, monospace',
+    fontSize: 13,
+    keymapPreset: 'default',
+    vimMode: false,
     defaultLimit: 1000,
     queryTimeoutMs: 30000,
     httpServerEnabled: false,
-    httpServerPort: 17890
+    httpServerPort: 17890,
+    httpServerReadOnly: false,
+    lockTimeoutMinutes: 0,
+    maskingRules: []
   },
   aiConfig: {
     enabled: false,
+    provider: 'openai',
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-4o-mini',
-    hasApiKey: false
+    hasApiKey: false,
+    schemaOnlyGuard: true,
+    previewPromptBeforeSend: false
   },
   httpStatus: { running: false, port: 17890 },
   drawerOpen: true,
@@ -257,8 +282,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       const statuses: Record<string, ConnectionStatusInfo> = {}
       for (const s of statusesArr) statuses[s.connectionId] = s
 
-      // Apply theme class
-      document.documentElement.classList.toggle('dark', settings.theme === 'dark')
+      // Apply theme preset & density class
+      applyThemeAndDensity(settings)
 
       const initialTabs: TabRecord[] =
         tabs.length > 0
@@ -580,6 +605,70 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     get().persistTabs()
   },
 
+  openOpsTab: () => {
+    const existing = get().tabs.find((t) => t.tabType === 'ops')
+    if (existing) {
+      set({ activeTabId: existing.id })
+      return
+    }
+    const tab: TabRecord = {
+      id: genId('ops'),
+      connectionId: get().activeConnectionId,
+      databaseName: get().activeDatabase,
+      title: 'Ops Monitor',
+      tabType: 'ops',
+      sqlContent: '',
+      cursorPos: 0,
+      sortOrder: get().tabs.length,
+      updatedAt: Date.now()
+    }
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      tabRuntime: { ...s.tabRuntime, [tab.id]: { ...DEFAULT_RUNTIME } }
+    }))
+    get().persistTabs()
+  },
+
+  openAnalyticsTab: () => {
+    const existing = get().tabs.find((t) => t.tabType === 'analytics')
+    if (existing) {
+      set({ activeTabId: existing.id })
+      return
+    }
+    const tab: TabRecord = {
+      id: genId('ana'),
+      connectionId: get().activeConnectionId,
+      databaseName: get().activeDatabase,
+      title: 'Analytics & BI',
+      tabType: 'analytics',
+      sqlContent: '',
+      cursorPos: 0,
+      sortOrder: get().tabs.length,
+      updatedAt: Date.now()
+    }
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      tabRuntime: { ...s.tabRuntime, [tab.id]: { ...DEFAULT_RUNTIME } }
+    }))
+    get().persistTabs()
+  },
+
+  restoreWorkspace: (ws) => {
+    const rt: Record<string, TabRuntime> = {}
+    for (const t of ws.tabs) {
+      rt[t.id] = { ...DEFAULT_RUNTIME, pageSize: get().settings.defaultLimit }
+    }
+    set({
+      tabs: ws.tabs,
+      activeTabId: ws.activeTabId ?? ws.tabs[0]?.id ?? null,
+      tabRuntime: rt
+    })
+    get().persistTabs()
+    get().pushToast({ level: 'success', text: `Restored workspace "${ws.name}".` })
+  },
+
   closeTab: (id) => {
     set((s) => {
       const idx = s.tabs.findIndex((t) => t.id === id)
@@ -643,16 +732,39 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     const sql = (sqlOverride ?? tab.sqlContent).trim()
     if (!sql) return
 
+    // F016: Dangerous SQL & Production Write Guard
+    try {
+      const check = await window.api.security.checkDangerousSql(connId, sql)
+      if (check.isDangerous) {
+        const confirmed = window.confirm(
+          `[DataHarbor Safety Guard — ${check.riskLevel.toUpperCase()}]\n\n` +
+            check.reasons.map((r) => `• ${r}`).join('\n') +
+            `\n\nProceed with executing this SQL?`
+        )
+        if (!confirmed) {
+          get().addMessage({
+            level: 'warn',
+            text: `Cancelled dangerous SQL: ${check.reasons.join('; ')}`,
+            sql
+          })
+          return
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+
     const queryId = genId('qry')
     get().updateTabRuntime(tabId, { loading: true, error: null, activeQueryId: queryId })
     try {
-      const result = await window.api.query.execute(connId, {
+      const multi = await window.api.query.executeMulti(connId, {
         queryId,
         sql,
         database: tab.databaseName || get().activeDatabase || undefined,
         schema: tab.schemaName || get().activeSchema || undefined,
         limit: get().settings.defaultLimit
       })
+      const result = multi.results[multi.results.length - 1]
       get().updateTabRuntime(tabId, {
         loading: false,
         activeQueryId: null,
@@ -661,9 +773,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       })
       get().addMessage({
         level: 'success',
-        text: result.message ?? `Executed in ${result.durationMs}ms.`,
+        text:
+          multi.results.length > 1
+            ? `Executed ${multi.results.length} statements in ${multi.totalDurationMs}ms.`
+            : result.message ?? `Executed in ${result.durationMs}ms.`,
         sql: result.executedSql,
-        durationMs: result.durationMs
+        durationMs: multi.totalDurationMs
       })
       void get().refreshHistory()
     } catch (err) {
@@ -810,7 +925,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   updateSettings: async (partial) => {
     const next = await window.api.settings.save(partial)
-    document.documentElement.classList.toggle('dark', next.theme === 'dark')
+    applyThemeAndDensity(next)
     set({ settings: next })
   },
 

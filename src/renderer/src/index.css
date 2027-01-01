@@ -36,6 +36,48 @@
   --dh-accent-soft: rgba(59, 130, 246, 0.15);
 }
 
+/* F093: Theme Presets (Nord, Tokyo Night, GitHub Light) + Compact Density */
+html[data-theme="nord"] {
+  --dh-bg-app: #2e3440;
+  --dh-bg-sidebar: #2b303b;
+  --dh-bg-surface: #3b4252;
+  --dh-bg-editor: #2e3440;
+  --dh-bg-elevated: #434c5e;
+  --dh-text: #eceff4;
+  --dh-text-muted: #aeb8cc;
+  --dh-accent: #88c0d0;
+}
+
+html[data-theme="tokyo-night"] {
+  --dh-bg-app: #1a1b26;
+  --dh-bg-sidebar: #16161e;
+  --dh-bg-surface: #1f2335;
+  --dh-bg-editor: #1a1b26;
+  --dh-bg-elevated: #292e42;
+  --dh-text: #c0caf5;
+  --dh-text-muted: #7aa2f7;
+  --dh-accent: #bb9af7;
+}
+
+html[data-theme="github-light"] {
+  --dh-bg-app: #ffffff;
+  --dh-bg-sidebar: #f6f8fa;
+  --dh-bg-surface: #ffffff;
+  --dh-bg-editor: #ffffff;
+  --dh-bg-elevated: #f3f4f6;
+  --dh-text: #1f2328;
+  --dh-text-muted: #656d76;
+  --dh-accent: #0969da;
+}
+
+html.dh-compact {
+  font-size: 14px;
+}
+html.dh-compact .cm-editor {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 html,
 body,
 #root {

@@ -14,7 +14,7 @@ import { sql as sqlLang, MySQL, PostgreSQL, SQLite } from '@codemirror/lang-sql'
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark'
 import { format as formatSql } from 'sql-formatter'
-import { Play, Square, Wand2, Download, FileSearch } from 'lucide-react'
+import { Play, Square, Wand2, Download, FileSearch, ShieldCheck, FolderOpen, Save, History } from 'lucide-react'
 import type { DbType, TabRecord } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
 
@@ -59,13 +59,13 @@ const lightEditorTheme = EditorView.theme(
 )
 
 function getDialect(dbType?: DbType) {
-  if (dbType === 'mysql') return MySQL
+  if (dbType === 'mysql' || dbType === 'mariadb' || dbType === 'tidb') return MySQL
   if (dbType === 'postgres') return PostgreSQL
   return SQLite
 }
 
 function getFormatterLang(dbType?: DbType): 'sql' | 'mysql' | 'postgresql' | 'sqlite' {
-  if (dbType === 'mysql') return 'mysql'
+  if (dbType === 'mysql' || dbType === 'mariadb' || dbType === 'tidb') return 'mysql'
   if (dbType === 'postgres') return 'postgresql'
   return 'sqlite'
 }
@@ -90,7 +90,8 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
 
   const conn = connections.find((c) => c.id === tab.connectionId)
   const runtime = tabRuntime[tab.id]
-  const isDark = settings.theme === 'dark'
+  const isDark =
+    settings.theme === 'dark' || settings.theme === 'nord' || settings.theme === 'tokyo-night'
 
   const getSelectedOrAll = (): string => {
     const view = viewRef.current
@@ -250,6 +251,91 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
             >
               <FileSearch className="w-3 h-3" /> Explain
             </button>
+            <button
+              onClick={async () => {
+                const issues = await window.api.query.lint(getSelectedOrAll(), conn?.dbType ?? 'sqlite')
+                if (issues.length === 0) {
+                  pushToast({ level: 'success', text: 'SQL Lint: No issues detected.' })
+                } else {
+                  pushToast({
+                    level: 'warn',
+                    text: `SQL Lint (${issues.length}): ${issues[0].message}`
+                  })
+                }
+              }}
+              className="h-6 px-2 dh-btn dh-muted text-[11.5px]"
+              title="SQL Static Linter (F034)"
+            >
+              <ShieldCheck className="w-3 h-3" /> Lint
+            </button>
+            <button
+              onClick={async () => {
+                const file = await window.api.files.openSql()
+                if (file) {
+                  updateTabSql(tab.id, file.content)
+                  pushToast({ level: 'success', text: `Loaded ${file.filePath}` })
+                }
+              }}
+              className="h-6 px-2 dh-btn dh-muted text-[11.5px]"
+              title="Open Local .sql File (F037)"
+            >
+              <FolderOpen className="w-3 h-3" />
+            </button>
+            <button
+              onClick={async () => {
+                const saved = await window.api.files.saveSql(tab.sqlContent, tab.filePath)
+                if (saved) pushToast({ level: 'success', text: `Saved to ${saved}` })
+              }}
+              className="h-6 px-2 dh-btn dh-muted text-[11.5px]"
+              title="Save .sql File (F037)"
+            >
+              <Save className="w-3 h-3" />
+            </button>
+            <button
+              onClick={async () => {
+                await window.api.files.saveSnapshot(tab.id, tab.title, tab.sqlContent)
+                pushToast({ level: 'success', text: 'Saved local SQL snapshot.' })
+              }}
+              className="h-6 px-2 dh-btn dh-muted text-[11.5px]"
+              title="Save Local Snapshot (F038)"
+            >
+              <History className="w-3 h-3" />
+            </button>
+            {conn && (
+              <>
+                <div className="h-4 w-px mx-1 bg-slate-500/20" />
+                <button
+                  onClick={async () => {
+                    await window.api.query.txAction(conn.id, 'begin')
+                    pushToast({ level: 'info', text: 'Transaction started (BEGIN).' })
+                  }}
+                  className="h-6 px-1.5 dh-btn dh-muted text-[11px]"
+                  title="Begin Manual Transaction (F050)"
+                >
+                  BEGIN
+                </button>
+                <button
+                  onClick={async () => {
+                    await window.api.query.txAction(conn.id, 'commit')
+                    pushToast({ level: 'success', text: 'Transaction committed.' })
+                  }}
+                  className="h-6 px-1.5 dh-btn text-emerald-400 text-[11px]"
+                  title="Commit Transaction (F050)"
+                >
+                  COMMIT
+                </button>
+                <button
+                  onClick={async () => {
+                    await window.api.query.txAction(conn.id, 'rollback')
+                    pushToast({ level: 'warn', text: 'Transaction rolled back.' })
+                  }}
+                  className="h-6 px-1.5 dh-btn text-rose-400 text-[11px]"
+                  title="Rollback Transaction (F050)"
+                >
+                  ROLLBACK
+                </button>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

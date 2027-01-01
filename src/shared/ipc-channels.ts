@@ -1,5 +1,5 @@
 export const IPC_CHANNELS = {
-  // Connections
+  // Connections (v1 + F011-F020)
   CONN_LIST_GROUPS: 'conn:listGroups',
   CONN_SAVE_GROUP: 'conn:saveGroup',
   CONN_DELETE_GROUP: 'conn:deleteGroup',
@@ -14,17 +14,41 @@ export const IPC_CHANNELS = {
   CONN_EXPORT_REDACTED: 'conn:exportRedacted',
   CONN_PICK_SQLITE_FILE: 'conn:pickSqliteFile',
   CONN_STATUS_CHANGED: 'conn:statusChanged',
+  CONN_PARSE_URI: 'conn:parseUri',
+  CONN_INSPECT_SSL: 'conn:inspectSsl',
+  CONN_DISCOVER_SSH_CONFIG: 'conn:discoverSshConfig',
+  CONN_EXPORT_ENCRYPTED_BUNDLE: 'conn:exportEncryptedBundle',
+  CONN_IMPORT_ENCRYPTED_BUNDLE: 'conn:importEncryptedBundle',
 
-  // Metadata
+  // Security & Audit (F016-F019)
+  SEC_CHECK_DANGEROUS_SQL: 'sec:checkDangerousSql',
+  SEC_LOCK_STATUS: 'sec:lockStatus',
+  SEC_SET_MASTER_PASSWORD: 'sec:setMasterPassword',
+  SEC_VERIFY_MASTER_PASSWORD: 'sec:verifyMasterPassword',
+  SEC_AUDIT_LIST: 'sec:auditList',
+  SEC_AUDIT_RECORD: 'sec:auditRecord',
+  SEC_AUDIT_EXPORT: 'sec:auditExport',
+
+  // Metadata & Objects (v1 + F021-F030, F009)
   META_LIST_DATABASES: 'meta:listDatabases',
   META_LIST_OBJECTS: 'meta:listObjects',
   META_DESCRIBE_TABLE: 'meta:describeTable',
   META_GET_TABLE_DDL: 'meta:getTableDdl',
   META_AUTOCOMPLETE: 'meta:autocomplete',
   META_INVALIDATE: 'meta:invalidate',
+  META_GLOBAL_SEARCH: 'meta:globalSearch',
+  META_FAVORITES_LIST: 'meta:favoritesList',
+  META_FAVORITES_TOGGLE: 'meta:favoritesToggle',
+  META_STORAGE_STATS: 'meta:storageStats',
+  META_GENERATE_CODE: 'meta:generateCode',
+  META_DEPENDENCIES: 'meta:dependencies',
+  META_SQLITE_ADMIN: 'meta:sqliteAdmin',
+  META_LIST_EXTENDED_OBJECTS: 'meta:listExtendedObjects',
+  META_CALL_ROUTINE: 'meta:callRoutine',
 
-  // Query & Mutations
+  // Query, Editor & Transactions (v1 + F031-F050)
   QUERY_EXECUTE: 'query:execute',
+  QUERY_EXECUTE_MULTI: 'query:executeMulti',
   QUERY_CANCEL: 'query:cancel',
   QUERY_FETCH_PAGE: 'query:fetchPage',
   QUERY_EXPLAIN: 'query:explain',
@@ -32,34 +56,89 @@ export const IPC_CHANNELS = {
   QUERY_COMMIT_MUTATIONS: 'query:commitMutations',
   QUERY_PREVIEW_TABLE_DDL: 'query:previewTableDdl',
   QUERY_APPLY_TABLE_DDL: 'query:applyTableDdl',
+  QUERY_CONVERT_DIALECT: 'query:convertDialect',
+  QUERY_LINT: 'query:lint',
+  QUERY_TX_ACTION: 'query:txAction',
+  QUERY_TX_STATE: 'query:txState',
+  QUERY_FK_PREVIEW: 'query:fkPreview',
 
-  // Export
+  // Local SQL Files & Snapshots (F037-F038)
+  FILE_OPEN_SQL: 'file:openSql',
+  FILE_SAVE_SQL: 'file:saveSql',
+  FILE_MOUNT_FOLDER: 'file:mountFolder',
+  FILE_LIST_SQL_FOLDER: 'file:listSqlFolder',
+  SNAPSHOT_LIST: 'snapshot:list',
+  SNAPSHOT_SAVE: 'snapshot:save',
+
+  // Import, Export, Backup, Sync, Mock, Scheduler (v1 + F051-F060)
   EXPORT_PICK_SAVE_PATH: 'export:pickSavePath',
   EXPORT_RUN: 'export:run',
+  IMPORT_PICK_FILE: 'import:pickFile',
+  IMPORT_PREVIEW: 'import:preview',
+  IMPORT_RUN: 'import:run',
+  SCRIPT_RUN_STREAM: 'script:runStream',
+  BACKUP_RUN: 'backup:run',
+  RESTORE_RUN: 'restore:run',
+  SYNC_DATA_RUN: 'sync:dataRun',
+  MOCK_DATA_RUN: 'mock:dataRun',
+  MIGRATION_GENERATE: 'migration:generate',
+  SCHEDULER_LIST: 'scheduler:list',
+  SCHEDULER_SAVE: 'scheduler:save',
+  SCHEDULER_DELETE: 'scheduler:delete',
+  SCHEDULER_RUN_NOW: 'scheduler:runNow',
 
-  // Tabs
+  // Analytics, Dashboards & Docs (F061-F070)
+  DASHBOARD_LIST: 'dashboard:list',
+  DASHBOARD_SAVE: 'dashboard:save',
+  DASHBOARD_DELETE: 'dashboard:delete',
+  DOCS_GENERATE: 'docs:generate',
+  PROFILE_TABLE: 'profile:table',
+
+  // Ops Monitoring, Diagnostics & Tuning (F071-F080)
+  OPS_SESSIONS: 'ops:sessions',
+  OPS_KILL_SESSION: 'ops:killSession',
+  OPS_METRICS: 'ops:metrics',
+  OPS_SLOW_QUERIES: 'ops:slowQueries',
+  OPS_LOCKS: 'ops:locks',
+  OPS_INDEX_HEALTH: 'ops:indexHealth',
+  OPS_TABLE_BLOAT: 'ops:tableBloat',
+  OPS_OPTIMIZE_TABLE: 'ops:optimizeTable',
+  OPS_SERVER_VARS: 'ops:serverVars',
+  OPS_SERVER_VARS_DIFF: 'ops:serverVarsDiff',
+  OPS_USERS_PRIVILEGES: 'ops:usersPrivileges',
+  OPS_REPLICATION: 'ops:replication',
+  OPS_BENCHMARK: 'ops:benchmark',
+
+  // Tabs, History, Snippets
   TABS_LIST: 'tabs:list',
   TABS_SAVE_ALL: 'tabs:saveAll',
-
-  // History
   HISTORY_LIST: 'history:list',
   HISTORY_CLEAR: 'history:clear',
-
-  // Snippets
   SNIPPETS_LIST: 'snippets:list',
   SNIPPETS_SAVE: 'snippets:save',
   SNIPPETS_DELETE: 'snippets:delete',
 
-  // Phase 3 Tools
+  // Phase 3 & AI Tools (F081-F090)
   TOOLS_SCHEMA_DIFF: 'tools:schemaDiff',
   TOOLS_ER_GRAPH: 'tools:erGraph',
   TOOLS_AI_GET_CONFIG: 'tools:aiGetConfig',
   TOOLS_AI_SAVE_CONFIG: 'tools:aiSaveConfig',
   TOOLS_AI_ASSIST: 'tools:aiAssist',
+  TOOLS_AI_SCHEMA_RAG: 'tools:aiSchemaRag',
   TOOLS_HTTP_STATUS: 'tools:httpStatus',
   TOOLS_HTTP_TOGGLE: 'tools:httpToggle',
 
-  // Settings
+  // Ecosystem: Workspaces, Git, Plugins, Diagnostics, Settings (F091-F100)
+  WORKSPACES_LIST: 'workspaces:list',
+  WORKSPACES_SAVE: 'workspaces:save',
+  WORKSPACES_DELETE: 'workspaces:delete',
+  GIT_STATUS: 'git:status',
+  GIT_ACTION: 'git:action',
+  PLUGINS_LIST: 'plugins:list',
+  PLUGINS_TOGGLE: 'plugins:toggle',
+  PLUGINS_SCAN: 'plugins:scan',
+  DIAG_EXPORT_BUNDLE: 'diag:exportBundle',
+  APP_CHECK_UPDATE: 'app:checkUpdate',
   SETTINGS_GET: 'settings:get',
   SETTINGS_SAVE: 'settings:save'
 } as const

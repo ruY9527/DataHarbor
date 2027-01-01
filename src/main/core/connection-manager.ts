@@ -12,6 +12,7 @@ import type {
 import { createDriver, type DbDriver } from '../drivers'
 import { MetadataCache } from './metadata-cache'
 import { TunnelManager } from './tunnel-manager'
+import { generateAwsRdsIamToken } from './security-service'
 
 export interface ConnectionProvider {
   getConnection(id: string): ConnectionConfig | null
@@ -119,18 +120,38 @@ export class ConnectionManager {
     const tempId = `test-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const driver = createDriver(config.dbType)
     let effectiveConfig = config
+    let effectiveSecret = secret
     try {
+      if (config.iamConfig?.enabled && config.iamConfig.provider === 'aws_rds' && secret?.iamSecretKey) {
+        const token = generateAwsRdsIamToken(
+          config.host || '127.0.0.1',
+          config.port || (config.dbType === 'postgres' ? 5432 : 3306),
+          config.username,
+          config.iamConfig,
+          secret.iamSecretKey
+        )
+        effectiveSecret = { ...secret, password: token }
+      }
       if (config.sshConfig?.enabled && config.dbType !== 'sqlite') {
         const forwarded = await this.tunnels.openTunnel(
           tempId,
           config.sshConfig,
           config.host || '127.0.0.1',
           config.port || (config.dbType === 'postgres' ? 5432 : 3306),
-          secret
+          effectiveSecret
+        )
+        effectiveConfig = { ...config, host: forwarded.host, port: forwarded.port }
+      } else if (config.proxyConfig?.enabled && config.dbType !== 'sqlite') {
+        const forwarded = await this.tunnels.openProxyTunnel(
+          tempId,
+          config.proxyConfig,
+          config.host || '127.0.0.1',
+          config.port || (config.dbType === 'postgres' ? 5432 : 3306),
+          effectiveSecret?.proxyPassword
         )
         effectiveConfig = { ...config, host: forwarded.host, port: forwarded.port }
       }
-      await driver.connect(effectiveConfig, secret)
+      await driver.connect(effectiveConfig, effectiveSecret)
       return await driver.ping()
     } finally {
       await driver.disconnect().catch(() => undefined)
@@ -146,19 +167,39 @@ export class ConnectionManager {
 
     const driver = createDriver(config.dbType)
     let effectiveConfig = config
+    let effectiveSecret = secret
     try {
+      if (config.iamConfig?.enabled && config.iamConfig.provider === 'aws_rds' && secret.iamSecretKey) {
+        const token = generateAwsRdsIamToken(
+          config.host || '127.0.0.1',
+          config.port || (config.dbType === 'postgres' ? 5432 : 3306),
+          config.username,
+          config.iamConfig,
+          secret.iamSecretKey
+        )
+        effectiveSecret = { ...secret, password: token }
+      }
       if (config.sshConfig?.enabled && config.dbType !== 'sqlite') {
         const forwarded = await this.tunnels.openTunnel(
           connectionId,
           config.sshConfig,
           config.host || '127.0.0.1',
           config.port || (config.dbType === 'postgres' ? 5432 : 3306),
-          secret
+          effectiveSecret
+        )
+        effectiveConfig = { ...config, host: forwarded.host, port: forwarded.port }
+      } else if (config.proxyConfig?.enabled && config.dbType !== 'sqlite') {
+        const forwarded = await this.tunnels.openProxyTunnel(
+          connectionId,
+          config.proxyConfig,
+          config.host || '127.0.0.1',
+          config.port || (config.dbType === 'postgres' ? 5432 : 3306),
+          effectiveSecret.proxyPassword
         )
         effectiveConfig = { ...config, host: forwarded.host, port: forwarded.port }
       }
 
-      await driver.connect(effectiveConfig, secret)
+      await driver.connect(effectiveConfig, effectiveSecret)
       const ping = await driver.ping()
       this.drivers.set(connectionId, driver)
       const status: ConnectionStatusInfo = {

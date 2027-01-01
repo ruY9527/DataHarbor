@@ -1,24 +1,39 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
-import { writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
 import type {
   AiAssistRequest,
   AiConfigInput,
   AppSettings,
+  AuditLogEntry,
+  BackupRequest,
+  BenchmarkRequest,
   CellMutation,
+  CodeGenLanguage,
   CommitMutationsRequest,
   ConnectionConfig,
   ConnectionInput,
+  DashboardConfig,
+  DataSyncRequest,
+  DbType,
   ExportFormat,
   ExportRequest,
   ExportedConnectionConfig,
+  FavoriteObject,
+  ImportRequest,
+  MockDataRequest,
   PageRequest,
   QueryRequest,
   SavedSnippet,
+  ScheduledJob,
   SchemaDiffRequest,
+  ScriptRunRequest,
+  SqlValue,
   TabRecord,
   TableDesignerChange,
-  TableRef
+  TableRef,
+  WorkspaceSnapshot
 } from '@shared/types'
 import type { LocalStore } from '../storage/local-store'
 import type { ConnectionManager } from '../core/connection-manager'
@@ -29,6 +44,21 @@ import type { SchemaDiffService } from '../core/schema-diff'
 import type { ErGraphBuilder } from '../core/er-builder'
 import type { AiAssistantService } from '../core/ai-assistant'
 import type { StandaloneHttpServer } from '../core/http-server'
+import type { MetadataToolsService } from '../core/metadata-tools'
+import type { OpsService } from '../core/ops-service'
+import type { DataPipelineService } from '../core/data-pipeline'
+import type { EcosystemService } from '../core/ecosystem-service'
+import {
+  checkDangerousSql,
+  decryptConnectionBundle,
+  discoverSshConfigHosts,
+  encryptConnectionBundle,
+  hashMasterPassword,
+  inspectSslCertificate,
+  parseConnectionUri,
+  verifyMasterPassword
+} from '../core/security-service'
+import { runSqliteAdminAction } from '../drivers/extended-drivers'
 
 export interface AppContext {
   store: LocalStore
@@ -40,7 +70,25 @@ export interface AppContext {
   erBuilder: ErGraphBuilder
   ai: AiAssistantService
   httpServer: StandaloneHttpServer
+  metaTools: MetadataToolsService
+  ops: OpsService
+  pipeline: DataPipelineService
+  ecosystem: EcosystemService
   getWindow: () => BrowserWindow | null
+}
+
+const DEFAULT_DB_PORTS: Record<DbType, number> = {
+  mysql: 3306,
+  mariadb: 3306,
+  tidb: 4000,
+  postgres: 5432,
+  sqlite: 0,
+  duckdb: 0,
+  redis: 6379,
+  clickhouse: 8123,
+  mongodb: 27017,
+  mssql: 1433,
+  oracle: 1521
 }
 
 function buildTempConfig(input: ConnectionInput, existing?: ConnectionConfig | null): ConnectionConfig {
@@ -51,10 +99,7 @@ function buildTempConfig(input: ConnectionInput, existing?: ConnectionConfig | n
     name: input.name || 'Test',
     dbType: input.dbType,
     host: input.host ?? existing?.host ?? '',
-    port:
-      input.port ??
-      existing?.port ??
-      (input.dbType === 'postgres' ? 5432 : input.dbType === 'mysql' ? 3306 : 0),
+    port: input.port ?? existing?.port ?? DEFAULT_DB_PORTS[input.dbType] ?? 0,
     username: input.username ?? existing?.username ?? '',
     defaultDb: input.defaultDb ?? existing?.defaultDb ?? '',
     filePath: input.filePath ?? existing?.filePath ?? '',
@@ -63,6 +108,8 @@ function buildTempConfig(input: ConnectionInput, existing?: ConnectionConfig | n
     readOnly: Boolean(input.readOnly),
     sslConfig: input.sslConfig ?? existing?.sslConfig,
     sshConfig: input.sshConfig ?? existing?.sshConfig,
+    proxyConfig: input.proxyConfig ?? existing?.proxyConfig,
+    iamConfig: input.iamConfig ?? existing?.iamConfig,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now
   }
@@ -216,10 +263,11 @@ export function registerIpcHandlers(ctx: AppContext): void {
     IPC_CHANNELS.EXPORT_PICK_SAVE_PATH,
     async (_e, defaultName: string, format: ExportFormat) => {
       const win = ctx.getWindow()
+      const ext = format === 'parquet_json' ? 'ndjson' : format
       const res = await dialog.showSaveDialog(win ?? undefined!, {
         title: `Export as ${format.toUpperCase()}`,
-        defaultPath: `${defaultName}.${format}`,
-        filters: [{ name: format.toUpperCase(), extensions: [format] }]
+        defaultPath: `${defaultName}.${ext}`,
+        filters: [{ name: format.toUpperCase(), extensions: [ext] }]
       })
       return res.canceled ? null : res.filePath ?? null
     }
@@ -276,6 +324,378 @@ export function registerIpcHandlers(ctx: AppContext): void {
     ctx.store.saveSettings(partial)
   )
 
-  // Suppress unused import warnings in case electron app helpers are checked
-  void app
+  // ---- F011-F020: URI, SSL, SSH Config, Encrypted Bundle, Security & Audit ----
+  ipcMain.handle(IPC_CHANNELS.CONN_PARSE_URI, (_e, uri: string) => parseConnectionUri(uri))
+  ipcMain.handle(IPC_CHANNELS.CONN_INSPECT_SSL, (_e, host: string, port: number) =>
+    inspectSslCertificate(host, port)
+  )
+  ipcMain.handle(IPC_CHANNELS.CONN_DISCOVER_SSH_CONFIG, () => discoverSshConfigHosts())
+  ipcMain.handle(IPC_CHANNELS.CONN_EXPORT_ENCRYPTED_BUNDLE, async (_e, passphrase: string) => {
+    const win = ctx.getWindow()
+    const res = await dialog.showSaveDialog(win ?? undefined!, {
+      title: 'Export Encrypted Connection Bundle',
+      defaultPath: 'dataharbor-bundle.dhbundle',
+      filters: [{ name: 'DataHarbor Bundle', extensions: ['dhbundle'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    const conns = ctx.store.listConnections().map((c) => ({
+      config: c,
+      secret: ctx.store.getConnectionSecret(c.id)
+    }))
+    const encrypted = encryptConnectionBundle({ connections: conns }, passphrase)
+    writeFileSync(res.filePath, encrypted, 'utf8')
+    return res.filePath
+  })
+  ipcMain.handle(IPC_CHANNELS.CONN_IMPORT_ENCRYPTED_BUNDLE, async (_e, passphrase: string) => {
+    const win = ctx.getWindow()
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: 'Import Encrypted Connection Bundle',
+      properties: ['openFile'],
+      filters: [{ name: 'DataHarbor Bundle', extensions: ['dhbundle', 'json'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return { imported: 0 }
+    const raw = readFileSync(res.filePaths[0], 'utf8')
+    const bundle = decryptConnectionBundle<{
+      connections: { config: ConnectionConfig; secret?: { password?: string; sshPassword?: string; sshPassphrase?: string } }[]
+    }>(raw, passphrase)
+    let imported = 0
+    for (const item of bundle.connections ?? []) {
+      ctx.store.saveConnection({
+        name: item.config.name,
+        dbType: item.config.dbType,
+        host: item.config.host,
+        port: item.config.port,
+        username: item.config.username,
+        defaultDb: item.config.defaultDb,
+        filePath: item.config.filePath,
+        envTag: item.config.envTag,
+        color: item.config.color,
+        readOnly: item.config.readOnly,
+        sslConfig: item.config.sslConfig,
+        sshConfig: item.config.sshConfig,
+        password: item.secret?.password,
+        sshPassword: item.secret?.sshPassword,
+        sshPassphrase: item.secret?.sshPassphrase
+      })
+      imported++
+    }
+    return { imported }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.SEC_CHECK_DANGEROUS_SQL, (_e, connectionId: string, sql: string) => {
+    const cfg = ctx.store.getConnection(connectionId)
+    return checkDangerousSql(sql, cfg?.envTag ?? 'local', Boolean(cfg?.readOnly))
+  })
+  ipcMain.handle(IPC_CHANNELS.SEC_LOCK_STATUS, () => ({
+    hasMasterPassword: Boolean(ctx.store.getMasterPasswordHash()),
+    locked: false
+  }))
+  ipcMain.handle(IPC_CHANNELS.SEC_SET_MASTER_PASSWORD, (_e, password: string | null) => {
+    ctx.store.setMasterPasswordHash(password ? hashMasterPassword(password) : null)
+    return { hasMasterPassword: Boolean(password), locked: false }
+  })
+  ipcMain.handle(IPC_CHANNELS.SEC_VERIFY_MASTER_PASSWORD, (_e, password: string) => {
+    const stored = ctx.store.getMasterPasswordHash()
+    if (!stored) return true
+    return verifyMasterPassword(password, stored)
+  })
+  ipcMain.handle(IPC_CHANNELS.SEC_AUDIT_LIST, (_e, search?: string, limit?: number) =>
+    ctx.store.listAuditLogs(search, limit)
+  )
+  ipcMain.handle(IPC_CHANNELS.SEC_AUDIT_RECORD, (_e, entry: Omit<AuditLogEntry, 'id' | 'createdAt'>) =>
+    ctx.store.recordAuditLog(entry)
+  )
+  ipcMain.handle(IPC_CHANNELS.SEC_AUDIT_EXPORT, async () => {
+    const win = ctx.getWindow()
+    const res = await dialog.showSaveDialog(win ?? undefined!, {
+      title: 'Export Audit Logs CSV',
+      defaultPath: 'dataharbor-audit-logs.csv',
+      filters: [{ name: 'CSV', extensions: ['csv'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    const logs = ctx.store.listAuditLogs(undefined, 2000)
+    const lines = [
+      'id,createdAt,connectionName,action,status,durationMs,detail',
+      ...logs.map((l) =>
+        [
+          l.id,
+          new Date(l.createdAt).toISOString(),
+          JSON.stringify(l.connectionName),
+          JSON.stringify(l.action),
+          l.status,
+          l.durationMs,
+          JSON.stringify(l.detail)
+        ].join(',')
+      )
+    ]
+    writeFileSync(res.filePath, lines.join('\n'), 'utf8')
+    return res.filePath
+  })
+
+  // ---- F009, F021-F030: Extended Metadata, Global Search, Favorites, Stats, Codegen, Deps ----
+  ipcMain.handle(
+    IPC_CHANNELS.META_LIST_EXTENDED_OBJECTS,
+    (_e, connectionId: string, database: string, schema?: string) =>
+      ctx.metaTools.listExtendedObjects(connectionId, database, schema)
+  )
+  ipcMain.handle(IPC_CHANNELS.META_GLOBAL_SEARCH, (_e, query: string) =>
+    ctx.metaTools.globalSearch(query)
+  )
+  ipcMain.handle(IPC_CHANNELS.META_FAVORITES_LIST, () => ctx.store.listFavorites())
+  ipcMain.handle(
+    IPC_CHANNELS.META_FAVORITES_TOGGLE,
+    (_e, fav: Omit<FavoriteObject, 'id' | 'createdAt'>) => ctx.store.toggleFavorite(fav)
+  )
+  ipcMain.handle(IPC_CHANNELS.META_STORAGE_STATS, (_e, connectionId: string, database: string) =>
+    ctx.metaTools.getStorageStats(connectionId, database)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.META_GENERATE_CODE,
+    async (_e, connectionId: string, target: TableRef, lang: CodeGenLanguage) => {
+      const cfg = ctx.connections.getConfig(connectionId)
+      const schema = await ctx.connections.describeTable(connectionId, target)
+      return ctx.metaTools.generateCode(schema, cfg.dbType, lang)
+    }
+  )
+  ipcMain.handle(IPC_CHANNELS.META_DEPENDENCIES, (_e, connectionId: string, target: TableRef) =>
+    ctx.metaTools.getDependencies(connectionId, target)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.META_SQLITE_ADMIN,
+    (_e, connectionId: string, action: 'pragmas' | 'vacuum' | 'integrity_check' | 'wal_checkpoint' | 'fts5_list') => {
+      const cfg = ctx.connections.getConfig(connectionId)
+      if (cfg.dbType !== 'sqlite') throw new Error('SQLite Admin panel is only available for SQLite connections.')
+      return runSqliteAdminAction(cfg.filePath, action)
+    }
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.META_CALL_ROUTINE,
+    (_e, connectionId: string, database: string, routineName: string, args: SqlValue[]) =>
+      ctx.metaTools.callRoutine(connectionId, database, routineName, args)
+  )
+
+  // ---- F031-F050: Multi-Query, Linter, Dialect Convert, Tx Control, FK Preview, Files & Snapshots ----
+  ipcMain.handle(IPC_CHANNELS.QUERY_EXECUTE_MULTI, (_e, connectionId: string, req: QueryRequest) =>
+    ctx.executor.executeMulti(connectionId, req)
+  )
+  ipcMain.handle(IPC_CHANNELS.QUERY_CONVERT_DIALECT, (_e, sql: string, from: DbType, to: DbType) =>
+    ctx.metaTools.convertDialect(sql, from, to)
+  )
+  ipcMain.handle(IPC_CHANNELS.QUERY_LINT, (_e, sql: string, dialect: DbType) =>
+    ctx.metaTools.lintSql(sql, dialect)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.QUERY_TX_ACTION,
+    (
+      _e,
+      connectionId: string,
+      action: 'begin' | 'commit' | 'rollback' | 'savepoint' | 'rollback_to',
+      savepointName?: string
+    ) => ctx.executor.runTransactionAction(connectionId, action, savepointName)
+  )
+  ipcMain.handle(IPC_CHANNELS.QUERY_TX_STATE, (_e, connectionId: string) =>
+    ctx.executor.getTransactionState(connectionId)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.QUERY_FK_PREVIEW,
+    (_e, connectionId: string, target: TableRef, column: string, value: SqlValue) =>
+      ctx.executor.previewForeignKeyRow(connectionId, target, column, value)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.FILE_OPEN_SQL, async () => {
+    const win = ctx.getWindow()
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: 'Open Local SQL File',
+      properties: ['openFile'],
+      filters: [{ name: 'SQL Files', extensions: ['sql', 'txt'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    return { filePath: res.filePaths[0], content: readFileSync(res.filePaths[0], 'utf8') }
+  })
+  ipcMain.handle(IPC_CHANNELS.FILE_SAVE_SQL, async (_e, content: string, filePath?: string) => {
+    let targetPath = filePath
+    if (!targetPath) {
+      const win = ctx.getWindow()
+      const res = await dialog.showSaveDialog(win ?? undefined!, {
+        title: 'Save SQL File',
+        defaultPath: 'query.sql',
+        filters: [{ name: 'SQL Files', extensions: ['sql'] }]
+      })
+      if (res.canceled || !res.filePath) return null
+      targetPath = res.filePath
+    }
+    writeFileSync(targetPath, content, 'utf8')
+    return targetPath
+  })
+  ipcMain.handle(IPC_CHANNELS.FILE_MOUNT_FOLDER, async () => {
+    const win = ctx.getWindow()
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: 'Mount SQL Workspace Folder',
+      properties: ['openDirectory']
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    ctx.store.saveSettings({ sqlWorkspaceDir: res.filePaths[0] })
+    return res.filePaths[0]
+  })
+  ipcMain.handle(IPC_CHANNELS.FILE_LIST_SQL_FOLDER, (_e, dirPath: string) => {
+    if (!dirPath || !existsSync(dirPath)) return []
+    return readdirSync(dirPath)
+      .filter((f) => f.toLowerCase().endsWith('.sql'))
+      .map((name) => ({ name, path: join(dirPath, name) }))
+  })
+  ipcMain.handle(IPC_CHANNELS.SNAPSHOT_LIST, (_e, tabId: string) => ctx.store.listSnapshots(tabId))
+  ipcMain.handle(IPC_CHANNELS.SNAPSHOT_SAVE, (_e, tabId: string, title: string, sqlContent: string) =>
+    ctx.store.saveSnapshot(tabId, title, sqlContent)
+  )
+
+  // ---- F051-F059: Import, Script Stream, Backup, Restore, Sync, Mock, Migration, Scheduler ----
+  ipcMain.handle(IPC_CHANNELS.IMPORT_PICK_FILE, async () => {
+    const win = ctx.getWindow()
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: 'Select Data File to Import',
+      properties: ['openFile'],
+      filters: [{ name: 'Data Files', extensions: ['csv', 'tsv', 'json', 'ndjson', 'jsonl', 'sql'] }]
+    })
+    return res.canceled ? null : res.filePaths[0] ?? null
+  })
+  ipcMain.handle(IPC_CHANNELS.IMPORT_PREVIEW, (_e, filePath: string) =>
+    ctx.pipeline.previewImport(filePath)
+  )
+  ipcMain.handle(IPC_CHANNELS.IMPORT_RUN, (_e, req: ImportRequest) => ctx.pipeline.runImport(req))
+  ipcMain.handle(IPC_CHANNELS.SCRIPT_RUN_STREAM, (_e, req: ScriptRunRequest) =>
+    ctx.pipeline.runScriptStream(req)
+  )
+  ipcMain.handle(IPC_CHANNELS.BACKUP_RUN, (_e, req: BackupRequest) => ctx.pipeline.runBackup(req))
+  ipcMain.handle(
+    IPC_CHANNELS.RESTORE_RUN,
+    (_e, connectionId: string, database: string, filePath: string) =>
+      ctx.pipeline.runScriptStream({ connectionId, database, filePath, skipErrors: true })
+  )
+  ipcMain.handle(IPC_CHANNELS.SYNC_DATA_RUN, (_e, req: DataSyncRequest) =>
+    ctx.pipeline.runDataSync(req)
+  )
+  ipcMain.handle(IPC_CHANNELS.MOCK_DATA_RUN, (_e, req: MockDataRequest) =>
+    ctx.pipeline.runMockData(req)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.MIGRATION_GENERATE,
+    (_e, req: SchemaDiffRequest, name: string, style: 'flyway' | 'prisma' | 'goose') =>
+      ctx.pipeline.generateMigration(req, name, style)
+  )
+  ipcMain.handle(IPC_CHANNELS.SCHEDULER_LIST, () => ctx.store.listScheduledJobs())
+  ipcMain.handle(
+    IPC_CHANNELS.SCHEDULER_SAVE,
+    (_e, job: Omit<ScheduledJob, 'id' | 'createdAt'> & { id?: string }) =>
+      ctx.store.saveScheduledJob(job)
+  )
+  ipcMain.handle(IPC_CHANNELS.SCHEDULER_DELETE, (_e, id: string) =>
+    ctx.store.deleteScheduledJob(id)
+  )
+  ipcMain.handle(IPC_CHANNELS.SCHEDULER_RUN_NOW, (_e, id: string) =>
+    ctx.pipeline.runScheduledJobNow(id)
+  )
+
+  // ---- F061-F070: Dashboards, Docs & Profiling ----
+  ipcMain.handle(IPC_CHANNELS.DASHBOARD_LIST, () => ctx.store.listDashboards())
+  ipcMain.handle(
+    IPC_CHANNELS.DASHBOARD_SAVE,
+    (_e, dash: Omit<DashboardConfig, 'id' | 'updatedAt'> & { id?: string }) =>
+      ctx.store.saveDashboard(dash)
+  )
+  ipcMain.handle(IPC_CHANNELS.DASHBOARD_DELETE, (_e, id: string) => ctx.store.deleteDashboard(id))
+  ipcMain.handle(
+    IPC_CHANNELS.DOCS_GENERATE,
+    (_e, connectionId: string, database: string, format: 'markdown' | 'html', schema?: string) =>
+      ctx.metaTools.generateDocs(connectionId, database, format, schema)
+  )
+  ipcMain.handle(IPC_CHANNELS.PROFILE_TABLE, (_e, connectionId: string, target: TableRef) =>
+    ctx.metaTools.profileTable(connectionId, target)
+  )
+
+  // ---- F071-F080: Ops & Diagnostics ----
+  ipcMain.handle(IPC_CHANNELS.OPS_SESSIONS, (_e, connectionId: string) =>
+    ctx.ops.listSessions(connectionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_KILL_SESSION, (_e, connectionId: string, sessionId: string) =>
+    ctx.ops.killSession(connectionId, sessionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_METRICS, (_e, connectionId: string) =>
+    ctx.ops.getMetrics(connectionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_SLOW_QUERIES, (_e, connectionId: string) =>
+    ctx.ops.getSlowQueries(connectionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_LOCKS, (_e, connectionId: string) =>
+    ctx.ops.getLocks(connectionId)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.OPS_INDEX_HEALTH,
+    (_e, connectionId: string, database: string, schema?: string) =>
+      ctx.ops.checkIndexHealth(connectionId, database, schema)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_TABLE_BLOAT, (_e, connectionId: string, database: string) =>
+    ctx.ops.checkTableBloat(connectionId, database)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_OPTIMIZE_TABLE, (_e, connectionId: string, target: TableRef) =>
+    ctx.ops.optimizeTable(connectionId, target)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_SERVER_VARS, (_e, connectionId: string) =>
+    ctx.ops.listServerVars(connectionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_SERVER_VARS_DIFF, (_e, sourceId: string, targetId: string) =>
+    ctx.ops.diffServerVars(sourceId, targetId)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_USERS_PRIVILEGES, (_e, connectionId: string) =>
+    ctx.ops.listUsersAndPrivileges(connectionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_REPLICATION, (_e, connectionId: string) =>
+    ctx.ops.getReplicationStatus(connectionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.OPS_BENCHMARK, (_e, req: BenchmarkRequest) =>
+    ctx.ops.runBenchmark(req)
+  )
+
+  // ---- F082: AI Schema RAG ----
+  ipcMain.handle(
+    IPC_CHANNELS.TOOLS_AI_SCHEMA_RAG,
+    (_e, connectionId: string, database: string, question: string, schema?: string) =>
+      ctx.ai.retrieveRelevantSchema(ctx.connections, connectionId, database, question, schema)
+  )
+
+  // ---- F092-F099: Workspaces, Git, Plugins, Diagnostics, Update ----
+  ipcMain.handle(IPC_CHANNELS.WORKSPACES_LIST, () => ctx.store.listWorkspaces())
+  ipcMain.handle(
+    IPC_CHANNELS.WORKSPACES_SAVE,
+    (_e, ws: Omit<WorkspaceSnapshot, 'id' | 'updatedAt'> & { id?: string }) =>
+      ctx.store.saveWorkspace(ws)
+  )
+  ipcMain.handle(IPC_CHANNELS.WORKSPACES_DELETE, (_e, id: string) =>
+    ctx.store.deleteWorkspace(id)
+  )
+  ipcMain.handle(IPC_CHANNELS.GIT_STATUS, (_e, dirPath: string) =>
+    ctx.ecosystem.gitStatus(dirPath)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.GIT_ACTION,
+    (_e, dirPath: string, action: 'pull' | 'push' | 'commit' | 'diff', message?: string) =>
+      ctx.ecosystem.gitAction(dirPath, action, message)
+  )
+  ipcMain.handle(IPC_CHANNELS.PLUGINS_LIST, () => ctx.ecosystem.listPlugins())
+  ipcMain.handle(IPC_CHANNELS.PLUGINS_TOGGLE, (_e, id: string, enabled: boolean) =>
+    ctx.ecosystem.togglePlugin(id, enabled)
+  )
+  ipcMain.handle(IPC_CHANNELS.PLUGINS_SCAN, () => ctx.ecosystem.scanPlugins())
+  ipcMain.handle(IPC_CHANNELS.DIAG_EXPORT_BUNDLE, async () => {
+    const win = ctx.getWindow()
+    const res = await dialog.showSaveDialog(win ?? undefined!, {
+      title: 'Export Redacted Diagnostic Bundle',
+      defaultPath: 'dataharbor-diagnostics.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    return ctx.ecosystem.exportDiagnosticBundle(res.filePath, app.getVersion())
+  })
+  ipcMain.handle(IPC_CHANNELS.APP_CHECK_UPDATE, () =>
+    ctx.ecosystem.checkUpdate(app.getVersion())
+  )
 }

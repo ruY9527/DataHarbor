@@ -1,5 +1,6 @@
 import type {
   ColumnDiff,
+  DbType,
   SchemaDiffRequest,
   SchemaDiffResult,
   TableDiff,
@@ -131,7 +132,7 @@ export class SchemaDiffService {
 function diffColumns(
   src: TableSchema,
   tgt: TableSchema,
-  tgtDialect: 'mysql' | 'sqlite' | 'postgres'
+  tgtDialect: DbType
 ): { columnDiffs: ColumnDiff[]; syncSql: string[] } {
   const srcMap = new Map(src.columns.map((c) => [c.name, c]))
   const tgtMap = new Map(tgt.columns.map((c) => [c.name, c]))

@@ -12,12 +12,17 @@ import { SchemaDiffService } from './core/schema-diff'
 import { ErGraphBuilder } from './core/er-builder'
 import { AiAssistantService } from './core/ai-assistant'
 import { StandaloneHttpServer } from './core/http-server'
+import { MetadataToolsService } from './core/metadata-tools'
+import { OpsService } from './core/ops-service'
+import { DataPipelineService } from './core/data-pipeline'
+import { EcosystemService } from './core/ecosystem-service'
 import { registerIpcHandlers } from './ipc'
 
 let mainWindow: BrowserWindow | null = null
 let store: LocalStore | null = null
 let connections: ConnectionManager | null = null
 let httpServer: StandaloneHttpServer | null = null
+let pipeline: DataPipelineService | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -93,6 +98,10 @@ app.whenReady().then(() => {
   const erBuilder = new ErGraphBuilder(connections)
   const ai = new AiAssistantService(store)
   httpServer = new StandaloneHttpServer(connections, executor, store)
+  const metaTools = new MetadataToolsService(connections, store)
+  const ops = new OpsService(connections, store)
+  pipeline = new DataPipelineService(connections, schemaDiff, store)
+  const ecosystem = new EcosystemService(app.getPath('userData'), store)
 
   registerIpcHandlers({
     store,
@@ -104,10 +113,15 @@ app.whenReady().then(() => {
     erBuilder,
     ai,
     httpServer,
+    metaTools,
+    ops,
+    pipeline,
+    ecosystem,
     getWindow: () => mainWindow
   })
 
   connections.startHeartbeat(60000)
+  pipeline.startScheduler()
   const settings = store.getSettings()
   if (settings.httpServerEnabled) {
     void httpServer.start(settings.httpServerPort).catch(() => undefined)
@@ -129,6 +143,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  pipeline?.stopScheduler()
   void httpServer?.stop()
   void connections?.disconnectAll()
   store?.close()

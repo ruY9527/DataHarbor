@@ -4,14 +4,17 @@ import type {
   CommitMutationsRequest,
   CommitMutationsResult,
   ExplainResult,
+  MultiQueryResult,
   PageRequest,
   QueryHistoryEntry,
   QueryRequest,
   QueryResult,
+  SqlValue,
   TableDesignerChange,
-  TableRef
+  TableRef,
+  TransactionSessionState
 } from '@shared/types'
-import { isReadOnlySql } from '../drivers/base'
+import { bindSqlParameters, formatSqlLiteral, isReadOnlySql, qualifyTable, quoteIdent, splitSqlStatements } from '../drivers/base'
 import { ConnectionManager } from './connection-manager'
 
 export interface HistoryRecorder {
@@ -25,20 +28,113 @@ export interface HistoryRecorder {
 export class QueryExecutor {
   private readonly connections: ConnectionManager
   private readonly history: HistoryRecorder
+  private readonly txStates = new Map<string, TransactionSessionState>()
 
   constructor(connections: ConnectionManager, history: HistoryRecorder) {
     this.connections = connections
     this.history = history
   }
 
+  /** F041: Execute multiple statements separated by semicolons/DELIMITER and return each result set */
+  async executeMulti(connectionId: string, req: QueryRequest): Promise<MultiQueryResult> {
+    const startAll = Date.now()
+    const boundSql = bindSqlParameters(req.sql, req.params)
+    const statements = splitSqlStatements(boundSql)
+    if (statements.length <= 1) {
+      const single = await this.execute(connectionId, { ...req, sql: boundSql })
+      return { results: [single], totalDurationMs: single.durationMs }
+    }
+    const results: QueryResult[] = []
+    for (let i = 0; i < statements.length; i++) {
+      const res = await this.execute(connectionId, {
+        ...req,
+        queryId: `${req.queryId}-${i}`,
+        sql: statements[i]
+      })
+      results.push(res)
+    }
+    return { results, totalDurationMs: Date.now() - startAll }
+  }
+
+  /** F050: Interactive manual transaction state machine */
+  getTransactionState(connectionId: string): TransactionSessionState {
+    return (
+      this.txStates.get(connectionId) ?? {
+        connectionId,
+        active: false,
+        savepoints: [],
+        pendingStatements: 0
+      }
+    )
+  }
+
+  async runTransactionAction(
+    connectionId: string,
+    action: 'begin' | 'commit' | 'rollback' | 'savepoint' | 'rollback_to',
+    savepointName?: string
+  ): Promise<TransactionSessionState> {
+    const driver = await this.connections.ensureConnected(connectionId)
+    const state = this.getTransactionState(connectionId)
+    const safeSp = (savepointName || `sp_${state.savepoints.length + 1}`).replace(/[^a-zA-Z0-9_]/g, '_')
+
+    if (action === 'begin') {
+      await driver.executeQuery({ queryId: `tx-${randomUUID().slice(0, 6)}`, sql: 'BEGIN' })
+      const next = { connectionId, active: true, savepoints: [], pendingStatements: 0 }
+      this.txStates.set(connectionId, next)
+      return next
+    }
+    if (action === 'commit') {
+      await driver.executeQuery({ queryId: `tx-${randomUUID().slice(0, 6)}`, sql: 'COMMIT' })
+      const next = { connectionId, active: false, savepoints: [], pendingStatements: 0 }
+      this.txStates.set(connectionId, next)
+      return next
+    }
+    if (action === 'rollback') {
+      await driver.executeQuery({ queryId: `tx-${randomUUID().slice(0, 6)}`, sql: 'ROLLBACK' })
+      const next = { connectionId, active: false, savepoints: [], pendingStatements: 0 }
+      this.txStates.set(connectionId, next)
+      return next
+    }
+    if (action === 'savepoint') {
+      await driver.executeQuery({ queryId: `tx-${randomUUID().slice(0, 6)}`, sql: `SAVEPOINT ${safeSp}` })
+      const next = { ...state, active: true, savepoints: [...state.savepoints, safeSp] }
+      this.txStates.set(connectionId, next)
+      return next
+    }
+    await driver.executeQuery({ queryId: `tx-${randomUUID().slice(0, 6)}`, sql: `ROLLBACK TO SAVEPOINT ${safeSp}` })
+    return state
+  }
+
+  /** F045: Preview referenced row for a foreign key cell */
+  async previewForeignKeyRow(
+    connectionId: string,
+    target: TableRef,
+    column: string,
+    value: SqlValue
+  ): Promise<Record<string, SqlValue> | null> {
+    if (value === null || value === undefined) return null
+    const driver = await this.connections.ensureConnected(connectionId)
+    const tbl = qualifyTable(target, driver.type)
+    const col = quoteIdent(column, driver.type)
+    const res = await driver.executeQuery({
+      queryId: `fk-${randomUUID().slice(0, 6)}`,
+      database: target.database,
+      schema: target.schema,
+      sql: `SELECT * FROM ${tbl} WHERE ${col} = ${formatSqlLiteral(value)} LIMIT 1`
+    })
+    return res.rows[0] ?? null
+  }
+
   async execute(connectionId: string, req: QueryRequest): Promise<QueryResult> {
     const config = this.connections.getConfig(connectionId)
-    if (config.readOnly && !isReadOnlySql(req.sql)) {
+    const boundSql = bindSqlParameters(req.sql, req.params)
+    const effectiveReq: QueryRequest = { ...req, sql: boundSql }
+    if (config.readOnly && !isReadOnlySql(boundSql)) {
       const errMsg = 'Blocked: This connection is marked Read-Only. Mutating SQL is disabled.'
       this.history.recordHistory({
         connectionId,
         databaseName: req.database ?? config.defaultDb ?? '',
-        sqlText: req.sql,
+        sqlText: boundSql,
         status: 'error',
         durationMs: 0,
         rowsAffected: 0,
@@ -51,7 +147,7 @@ export class QueryExecutor {
     const start = Date.now()
     try {
       const driver = await this.connections.ensureConnected(connectionId)
-      const result = await driver.executeQuery(req)
+      const result = await driver.executeQuery(effectiveReq)
       this.history.recordHistory({
         connectionId,
         databaseName: req.database ?? config.defaultDb ?? '',

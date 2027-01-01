@@ -4,20 +4,34 @@ import type {
   AiAssistRequest,
   AiConfigInput,
   AppSettings,
+  AuditLogEntry,
+  BackupRequest,
+  BenchmarkRequest,
   CellMutation,
+  CodeGenLanguage,
   CommitMutationsRequest,
   ConnectionInput,
   ConnectionStatusInfo,
+  DashboardConfig,
   DataHarborApi,
+  DataSyncRequest,
+  DbType,
   ExportFormat,
   ExportRequest,
+  FavoriteObject,
+  ImportRequest,
+  MockDataRequest,
   PageRequest,
   QueryRequest,
   SavedSnippet,
+  ScheduledJob,
   SchemaDiffRequest,
+  ScriptRunRequest,
+  SqlValue,
   TabRecord,
   TableDesignerChange,
-  TableRef
+  TableRef,
+  WorkspaceSnapshot
 } from '@shared/types'
 
 const api: DataHarborApi = {
@@ -34,24 +48,63 @@ const api: DataHarborApi = {
     capabilities: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.CONN_CAPABILITIES, id),
     statuses: () => ipcRenderer.invoke(IPC_CHANNELS.CONN_STATUSES),
     exportRedacted: () => ipcRenderer.invoke(IPC_CHANNELS.CONN_EXPORT_REDACTED),
-    pickSqliteFile: () => ipcRenderer.invoke(IPC_CHANNELS.CONN_PICK_SQLITE_FILE)
+    pickSqliteFile: () => ipcRenderer.invoke(IPC_CHANNELS.CONN_PICK_SQLITE_FILE),
+    parseUri: (uri: string) => ipcRenderer.invoke(IPC_CHANNELS.CONN_PARSE_URI, uri),
+    inspectSsl: (host: string, port: number) => ipcRenderer.invoke(IPC_CHANNELS.CONN_INSPECT_SSL, host, port),
+    discoverSshConfig: () => ipcRenderer.invoke(IPC_CHANNELS.CONN_DISCOVER_SSH_CONFIG),
+    exportEncryptedBundle: (passphrase: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.CONN_EXPORT_ENCRYPTED_BUNDLE, passphrase),
+    importEncryptedBundle: (passphrase: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.CONN_IMPORT_ENCRYPTED_BUNDLE, passphrase)
+  },
+  security: {
+    checkDangerousSql: (connectionId: string, sql: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SEC_CHECK_DANGEROUS_SQL, connectionId, sql),
+    lockStatus: () => ipcRenderer.invoke(IPC_CHANNELS.SEC_LOCK_STATUS),
+    setMasterPassword: (password: string | null) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SEC_SET_MASTER_PASSWORD, password),
+    verifyMasterPassword: (password: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SEC_VERIFY_MASTER_PASSWORD, password),
+    listAuditLogs: (search?: string, limit?: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SEC_AUDIT_LIST, search, limit),
+    recordAudit: (entry: Omit<AuditLogEntry, 'id' | 'createdAt'>) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SEC_AUDIT_RECORD, entry),
+    exportAuditLogs: () => ipcRenderer.invoke(IPC_CHANNELS.SEC_AUDIT_EXPORT)
   },
   metadata: {
     listDatabases: (connectionId: string, refresh?: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.META_LIST_DATABASES, connectionId, refresh),
     listObjects: (connectionId: string, database: string, schema?: string, refresh?: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.META_LIST_OBJECTS, connectionId, database, schema, refresh),
+    listExtendedObjects: (connectionId: string, database: string, schema?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.META_LIST_EXTENDED_OBJECTS, connectionId, database, schema),
     describeTable: (connectionId: string, target: TableRef, refresh?: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.META_DESCRIBE_TABLE, connectionId, target, refresh),
     getTableDdl: (connectionId: string, target: TableRef) =>
       ipcRenderer.invoke(IPC_CHANNELS.META_GET_TABLE_DDL, connectionId, target),
     autocomplete: (connectionId: string, database: string, schema?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.META_AUTOCOMPLETE, connectionId, database, schema),
-    invalidate: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.META_INVALIDATE, connectionId)
+    invalidate: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.META_INVALIDATE, connectionId),
+    globalSearch: (query: string) => ipcRenderer.invoke(IPC_CHANNELS.META_GLOBAL_SEARCH, query),
+    listFavorites: () => ipcRenderer.invoke(IPC_CHANNELS.META_FAVORITES_LIST),
+    toggleFavorite: (fav: Omit<FavoriteObject, 'id' | 'createdAt'>) =>
+      ipcRenderer.invoke(IPC_CHANNELS.META_FAVORITES_TOGGLE, fav),
+    storageStats: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.META_STORAGE_STATS, connectionId, database),
+    generateCode: (connectionId: string, target: TableRef, lang: CodeGenLanguage) =>
+      ipcRenderer.invoke(IPC_CHANNELS.META_GENERATE_CODE, connectionId, target, lang),
+    dependencies: (connectionId: string, target: TableRef) =>
+      ipcRenderer.invoke(IPC_CHANNELS.META_DEPENDENCIES, connectionId, target),
+    sqliteAdmin: (connectionId: string, action) =>
+      ipcRenderer.invoke(IPC_CHANNELS.META_SQLITE_ADMIN, connectionId, action),
+    callRoutine: (connectionId: string, database: string, routineName: string, args: SqlValue[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.META_CALL_ROUTINE, connectionId, database, routineName, args)
   },
   query: {
     execute: (connectionId: string, req: QueryRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.QUERY_EXECUTE, connectionId, req),
+    executeMulti: (connectionId: string, req: QueryRequest) =>
+      ipcRenderer.invoke(IPC_CHANNELS.QUERY_EXECUTE_MULTI, connectionId, req),
     cancel: (connectionId: string, queryId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.QUERY_CANCEL, connectionId, queryId),
     fetchPage: (connectionId: string, req: PageRequest) =>
@@ -65,12 +118,77 @@ const api: DataHarborApi = {
     previewTableDdl: (connectionId: string, change: TableDesignerChange) =>
       ipcRenderer.invoke(IPC_CHANNELS.QUERY_PREVIEW_TABLE_DDL, connectionId, change),
     applyTableDdl: (connectionId: string, change: TableDesignerChange) =>
-      ipcRenderer.invoke(IPC_CHANNELS.QUERY_APPLY_TABLE_DDL, connectionId, change)
+      ipcRenderer.invoke(IPC_CHANNELS.QUERY_APPLY_TABLE_DDL, connectionId, change),
+    convertDialect: (sql: string, from: DbType, to: DbType) =>
+      ipcRenderer.invoke(IPC_CHANNELS.QUERY_CONVERT_DIALECT, sql, from, to),
+    lint: (sql: string, dialect: DbType) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_LINT, sql, dialect),
+    txAction: (connectionId: string, action, savepointName?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.QUERY_TX_ACTION, connectionId, action, savepointName),
+    txState: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.QUERY_TX_STATE, connectionId),
+    fkPreview: (connectionId: string, target: TableRef, column: string, value: SqlValue) =>
+      ipcRenderer.invoke(IPC_CHANNELS.QUERY_FK_PREVIEW, connectionId, target, column, value)
+  },
+  files: {
+    openSql: () => ipcRenderer.invoke(IPC_CHANNELS.FILE_OPEN_SQL),
+    saveSql: (content: string, filePath?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.FILE_SAVE_SQL, content, filePath),
+    mountFolder: () => ipcRenderer.invoke(IPC_CHANNELS.FILE_MOUNT_FOLDER),
+    listSqlFolder: (dirPath: string) => ipcRenderer.invoke(IPC_CHANNELS.FILE_LIST_SQL_FOLDER, dirPath),
+    listSnapshots: (tabId: string) => ipcRenderer.invoke(IPC_CHANNELS.SNAPSHOT_LIST, tabId),
+    saveSnapshot: (tabId: string, title: string, sqlContent: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SNAPSHOT_SAVE, tabId, title, sqlContent)
   },
   export: {
     pickSavePath: (defaultName: string, format: ExportFormat) =>
       ipcRenderer.invoke(IPC_CHANNELS.EXPORT_PICK_SAVE_PATH, defaultName, format),
-    run: (req: ExportRequest) => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_RUN, req)
+    run: (req: ExportRequest) => ipcRenderer.invoke(IPC_CHANNELS.EXPORT_RUN, req),
+    pickImportFile: () => ipcRenderer.invoke(IPC_CHANNELS.IMPORT_PICK_FILE),
+    previewImport: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.IMPORT_PREVIEW, filePath),
+    runImport: (req: ImportRequest) => ipcRenderer.invoke(IPC_CHANNELS.IMPORT_RUN, req),
+    runScriptStream: (req: ScriptRunRequest) => ipcRenderer.invoke(IPC_CHANNELS.SCRIPT_RUN_STREAM, req),
+    runBackup: (req: BackupRequest) => ipcRenderer.invoke(IPC_CHANNELS.BACKUP_RUN, req),
+    runRestore: (connectionId: string, database: string, filePath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.RESTORE_RUN, connectionId, database, filePath),
+    runDataSync: (req: DataSyncRequest) => ipcRenderer.invoke(IPC_CHANNELS.SYNC_DATA_RUN, req),
+    runMockData: (req: MockDataRequest) => ipcRenderer.invoke(IPC_CHANNELS.MOCK_DATA_RUN, req),
+    generateMigration: (req: SchemaDiffRequest, name: string, style: 'flyway' | 'prisma' | 'goose') =>
+      ipcRenderer.invoke(IPC_CHANNELS.MIGRATION_GENERATE, req, name, style),
+    listScheduledJobs: () => ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_LIST),
+    saveScheduledJob: (job: Omit<ScheduledJob, 'id' | 'createdAt'> & { id?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_SAVE, job),
+    deleteScheduledJob: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_DELETE, id),
+    runScheduledJobNow: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_RUN_NOW, id)
+  },
+  analytics: {
+    listDashboards: () => ipcRenderer.invoke(IPC_CHANNELS.DASHBOARD_LIST),
+    saveDashboard: (dash: Omit<DashboardConfig, 'id' | 'updatedAt'> & { id?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.DASHBOARD_SAVE, dash),
+    deleteDashboard: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.DASHBOARD_DELETE, id),
+    generateDocs: (connectionId: string, database: string, format: 'markdown' | 'html', schema?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.DOCS_GENERATE, connectionId, database, format, schema),
+    profileTable: (connectionId: string, target: TableRef) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PROFILE_TABLE, connectionId, target)
+  },
+  ops: {
+    listSessions: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.OPS_SESSIONS, connectionId),
+    killSession: (connectionId: string, sessionId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.OPS_KILL_SESSION, connectionId, sessionId),
+    metrics: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.OPS_METRICS, connectionId),
+    slowQueries: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.OPS_SLOW_QUERIES, connectionId),
+    locks: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.OPS_LOCKS, connectionId),
+    indexHealth: (connectionId: string, database: string, schema?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.OPS_INDEX_HEALTH, connectionId, database, schema),
+    tableBloat: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.OPS_TABLE_BLOAT, connectionId, database),
+    optimizeTable: (connectionId: string, target: TableRef) =>
+      ipcRenderer.invoke(IPC_CHANNELS.OPS_OPTIMIZE_TABLE, connectionId, target),
+    serverVars: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.OPS_SERVER_VARS, connectionId),
+    serverVarsDiff: (sourceId: string, targetId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.OPS_SERVER_VARS_DIFF, sourceId, targetId),
+    usersPrivileges: (connectionId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.OPS_USERS_PRIVILEGES, connectionId),
+    replication: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.OPS_REPLICATION, connectionId),
+    benchmark: (req: BenchmarkRequest) => ipcRenderer.invoke(IPC_CHANNELS.OPS_BENCHMARK, req)
   },
   tabs: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.TABS_LIST),
@@ -95,9 +213,26 @@ const api: DataHarborApi = {
     aiSaveConfig: (input: AiConfigInput) =>
       ipcRenderer.invoke(IPC_CHANNELS.TOOLS_AI_SAVE_CONFIG, input),
     aiAssist: (req: AiAssistRequest) => ipcRenderer.invoke(IPC_CHANNELS.TOOLS_AI_ASSIST, req),
+    aiSchemaRag: (connectionId: string, database: string, question: string, schema?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.TOOLS_AI_SCHEMA_RAG, connectionId, database, question, schema),
     httpServerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.TOOLS_HTTP_STATUS),
     httpServerToggle: (enable: boolean, port?: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.TOOLS_HTTP_TOGGLE, enable, port)
+  },
+  ecosystem: {
+    listWorkspaces: () => ipcRenderer.invoke(IPC_CHANNELS.WORKSPACES_LIST),
+    saveWorkspace: (ws: Omit<WorkspaceSnapshot, 'id' | 'updatedAt'> & { id?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.WORKSPACES_SAVE, ws),
+    deleteWorkspace: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.WORKSPACES_DELETE, id),
+    gitStatus: (dirPath: string) => ipcRenderer.invoke(IPC_CHANNELS.GIT_STATUS, dirPath),
+    gitAction: (dirPath: string, action, message?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GIT_ACTION, dirPath, action, message),
+    listPlugins: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGINS_LIST),
+    togglePlugin: (id: string, enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PLUGINS_TOGGLE, id, enabled),
+    scanPlugins: () => ipcRenderer.invoke(IPC_CHANNELS.PLUGINS_SCAN),
+    exportDiagnosticBundle: () => ipcRenderer.invoke(IPC_CHANNELS.DIAG_EXPORT_BUNDLE),
+    checkUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.APP_CHECK_UPDATE)
   },
   settings: {
     get: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),

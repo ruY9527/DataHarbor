@@ -15,6 +15,8 @@ export const GlobalModals: React.FC = () => {
     openSqlTab,
     openDiffTab,
     openErTab,
+    openOpsTab,
+    openAnalyticsTab,
     settings,
     updateSettings,
     aiConfig,
@@ -46,7 +48,7 @@ export const GlobalModals: React.FC = () => {
   const [limitVal, setLimitVal] = useState(settings.defaultLimit)
   const [httpPort, setHttpPort] = useState(httpStatus.port || 17890)
 
-  if (!modal || modal === 'connection') return null
+  if (!modal || modal === 'connection' || modal === 'featureHub') return null
 
   const activeConn = connections.find((c) => c.id === activeConnectionId)
   const activeTab = tabs.find((t) => t.id === activeTabId)
@@ -55,6 +57,9 @@ export const GlobalModals: React.FC = () => {
     const actions = [
       { label: 'New SQL Query Tab', hint: 'Ctrl+N', run: () => openSqlTab() },
       { label: 'New Database Connection', hint: '', run: () => setModal('connection', null) },
+      { label: 'Open Feature Hub / Global Search', hint: 'Ctrl+P', run: () => setModal('featureHub') },
+      { label: 'Open Ops Monitor & Diagnostics', hint: 'F071-F080', run: () => openOpsTab() },
+      { label: 'Open Analytics, Charts & BI', hint: 'F061-F070', run: () => openAnalyticsTab() },
       { label: 'Open Schema Diff & Sync', hint: 'Phase 3', run: () => openDiffTab() },
       {
         label: 'Open ER Diagram',
@@ -92,7 +97,14 @@ export const GlobalModals: React.FC = () => {
                 key={a.label}
                 onClick={() => {
                   a.run()
-                  if (a.label === 'New SQL Query Tab' || a.label.startsWith('Open Schema') || a.label.startsWith('Open ER') || a.label.startsWith('Toggle')) {
+                  if (
+                    a.label === 'New SQL Query Tab' ||
+                    a.label.startsWith('Open Schema') ||
+                    a.label.startsWith('Open ER') ||
+                    a.label.startsWith('Open Ops') ||
+                    a.label.startsWith('Open Analytics') ||
+                    a.label.startsWith('Toggle')
+                  ) {
                     setModal(null)
                   }
                 }}
@@ -153,7 +165,7 @@ export const GlobalModals: React.FC = () => {
               Data streams directly from the Main Process to disk without loading full tables into UI memory.
             </p>
             <div className="grid grid-cols-3 gap-2">
-              {(['csv', 'json', 'sql'] as ExportFormat[]).map((fmt) => (
+              {(['csv', 'json', 'sql', 'xlsx', 'ndjson', 'parquet_json'] as ExportFormat[]).map((fmt) => (
                 <button
                   key={fmt}
                   onClick={() => setExportFormat(fmt)}
@@ -163,7 +175,7 @@ export const GlobalModals: React.FC = () => {
                       : 'border-slate-300 dark:border-slate-700'
                   }`}
                 >
-                  {fmt}
+                  {fmt === 'parquet_json' ? 'PARQUET/NDJSON' : fmt}
                 </button>
               ))}
             </div>

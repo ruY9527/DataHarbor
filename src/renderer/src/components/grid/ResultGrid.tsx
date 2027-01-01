@@ -28,6 +28,7 @@ import {
 import type { CellMutation, SqlValue, TabRecord } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
 import { cn, formatCsvFromRows } from '../../lib/utils'
+import { maskCellValue } from '../../lib/data-helpers'
 
 interface Props {
   tab: TabRecord
@@ -40,6 +41,7 @@ const EMPTY_KEYS: string[] = []
 export const ResultGrid: React.FC<Props> = ({ tab }) => {
   const {
     connections,
+    settings,
     tabRuntime,
     updateTabRuntime,
     fetchTabPage,
@@ -151,6 +153,11 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
             )
           }
 
+          const displayedText =
+            rawVal === null
+              ? 'NULL'
+              : maskCellValue(c.name, rawVal, settings.maskingRules ?? []) ?? String(rawVal)
+
           return (
             <div
               className={cn(
@@ -163,13 +170,13 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                   setEditingCell({ rowKey, col: c.name })
                   setEditValue(rawVal === null ? '' : String(rawVal))
                 } else {
-                  void navigator.clipboard.writeText(rawVal === null ? '' : String(rawVal))
+                  void navigator.clipboard.writeText(displayedText)
                   pushToast({ level: 'info', text: 'Cell value copied.' })
                 }
               }}
-              title={rawVal === null ? 'NULL' : String(rawVal)}
+              title={displayedText}
             >
-              {rawVal === null ? 'NULL' : String(rawVal)}
+              {displayedText}
             </div>
           )
         }
