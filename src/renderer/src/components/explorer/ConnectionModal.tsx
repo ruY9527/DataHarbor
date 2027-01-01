@@ -13,7 +13,9 @@ import {
   Lock,
   Terminal,
   SlidersHorizontal,
-  ChevronDown
+  ChevronDown,
+  ArrowLeft,
+  ChevronRight
 } from 'lucide-react'
 import type { ConnectionInput, DbType, EnvTag } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
@@ -25,17 +27,21 @@ const ENV_COLORS: Record<EnvTag, string> = {
   prod: '#ef4444'
 }
 
+type EngineCategory = 'All' | 'Relational' | 'Embedded' | 'NoSQL' | 'Analytical'
+
 interface EngineCatalogItem {
   id: string
   dbType?: DbType
   name: string
   subtitle: string
-  category: 'Supported' | 'Roadmap'
+  category: Exclude<EngineCategory, 'All'>
   accent: string
   defaultPort?: number
   defaultUser?: string
   available: boolean
 }
+
+const ENGINE_CATEGORIES: EngineCategory[] = ['All', 'Relational', 'Embedded', 'NoSQL', 'Analytical']
 
 const ENGINE_CATALOG: EngineCatalogItem[] = [
   {
@@ -43,7 +49,7 @@ const ENGINE_CATALOG: EngineCatalogItem[] = [
     dbType: 'mysql',
     name: 'MySQL',
     subtitle: 'MySQL / MariaDB · 3306',
-    category: 'Supported',
+    category: 'Relational',
     accent: '#0ea5e9',
     defaultPort: 3306,
     defaultUser: 'root',
@@ -54,7 +60,7 @@ const ENGINE_CATALOG: EngineCatalogItem[] = [
     dbType: 'postgres',
     name: 'PostgreSQL',
     subtitle: 'Schema-aware · 5432',
-    category: 'Supported',
+    category: 'Relational',
     accent: '#6366f1',
     defaultPort: 5432,
     defaultUser: 'postgres',
@@ -64,8 +70,8 @@ const ENGINE_CATALOG: EngineCatalogItem[] = [
     id: 'sqlite',
     dbType: 'sqlite',
     name: 'SQLite',
-    subtitle: 'Local File · Embedded',
-    category: 'Supported',
+    subtitle: 'Local file · Embedded',
+    category: 'Embedded',
     accent: '#10b981',
     defaultPort: 0,
     defaultUser: '',
@@ -74,45 +80,78 @@ const ENGINE_CATALOG: EngineCatalogItem[] = [
   {
     id: 'mariadb',
     name: 'MariaDB',
-    subtitle: 'Use MySQL driver · 3306',
-    category: 'Roadmap',
+    subtitle: 'Relational · 3306',
+    category: 'Relational',
     accent: '#06b6d4',
     available: false
   },
   {
     id: 'sqlserver',
     name: 'SQL Server',
-    subtitle: 'TDS · 1433',
-    category: 'Roadmap',
+    subtitle: 'Microsoft TDS · 1433',
+    category: 'Relational',
     accent: '#ef4444',
     available: false
   },
   {
     id: 'oracle',
     name: 'Oracle',
-    subtitle: 'OCI · 1521',
-    category: 'Roadmap',
+    subtitle: 'Enterprise OCI · 1521',
+    category: 'Relational',
     accent: '#f97316',
+    available: false
+  },
+  {
+    id: 'duckdb',
+    name: 'DuckDB',
+    subtitle: 'In-process OLAP',
+    category: 'Embedded',
+    accent: '#eab308',
     available: false
   },
   {
     id: 'redis',
     name: 'Redis',
-    subtitle: 'Key-Value · 6379',
-    category: 'Roadmap',
+    subtitle: 'In-memory KV · 6379',
+    category: 'NoSQL',
     accent: '#e11d48',
+    available: false
+  },
+  {
+    id: 'mongodb',
+    name: 'MongoDB',
+    subtitle: 'Document store · 27017',
+    category: 'NoSQL',
+    accent: '#22c55e',
     available: false
   },
   {
     id: 'clickhouse',
     name: 'ClickHouse',
-    subtitle: 'OLAP · 8123',
-    category: 'Roadmap',
-    accent: '#eab308',
+    subtitle: 'Columnar OLAP · 8123',
+    category: 'Analytical',
+    accent: '#f59e0b',
+    available: false
+  },
+  {
+    id: 'doris',
+    name: 'Apache Doris',
+    subtitle: 'Real-time OLAP · 9030',
+    category: 'Analytical',
+    accent: '#3b82f6',
+    available: false
+  },
+  {
+    id: 'tidb',
+    name: 'TiDB',
+    subtitle: 'Distributed SQL · 4000',
+    category: 'Relational',
+    accent: '#ec4899',
     available: false
   }
 ]
 
+type ModalStep = 'select' | 'configure'
 type ConfigTab = 'general' | 'ssl' | 'ssh' | 'advanced'
 
 export const ConnectionModal: React.FC = () => {
@@ -120,7 +159,9 @@ export const ConnectionModal: React.FC = () => {
     useWorkbenchStore()
 
   const existing = editingConnection
+  const [step, setStep] = useState<ModalStep>(existing ? 'configure' : 'select')
   const [engineSearch, setEngineSearch] = useState('')
+  const [engineCategory, setEngineCategory] = useState<EngineCategory>('All')
   const [configTab, setConfigTab] = useState<ConfigTab>('general')
 
   const [name, setName] = useState(existing?.name ?? '')
@@ -156,15 +197,20 @@ export const ConnectionModal: React.FC = () => {
   useEffect(() => {
     if (modal !== 'connection') return
     const initType: DbType = editingConnection?.dbType ?? 'mysql'
+    setStep(editingConnection ? 'configure' : 'select')
     setEngineSearch('')
+    setEngineCategory('All')
     setConfigTab('general')
     setName(editingConnection?.name ?? '')
     setDbType(initType)
     setGroupId(editingConnection?.groupId ?? '')
     setHost(editingConnection?.host ?? '127.0.0.1')
-    setPort(editingConnection?.port || (initType === 'postgres' ? 5432 : initType === 'mysql' ? 3306 : 0))
+    setPort(
+      editingConnection?.port || (initType === 'postgres' ? 5432 : initType === 'mysql' ? 3306 : 0)
+    )
     setUsername(
-      editingConnection?.username ?? (initType === 'postgres' ? 'postgres' : initType === 'mysql' ? 'root' : '')
+      editingConnection?.username ??
+        (initType === 'postgres' ? 'postgres' : initType === 'mysql' ? 'root' : '')
     )
     setPassword('')
     setDefaultDb(editingConnection?.defaultDb ?? '')
@@ -187,27 +233,47 @@ export const ConnectionModal: React.FC = () => {
 
   const filteredEngines = useMemo(() => {
     const q = engineSearch.trim().toLowerCase()
-    if (!q) return ENGINE_CATALOG
-    return ENGINE_CATALOG.filter(
-      (e) =>
+    return ENGINE_CATALOG.filter((e) => {
+      if (engineCategory !== 'All' && e.category !== engineCategory) return false
+      if (!q) return true
+      return (
         e.name.toLowerCase().includes(q) ||
         e.subtitle.toLowerCase().includes(q) ||
         e.category.toLowerCase().includes(q)
-    )
-  }, [engineSearch])
+      )
+    })
+  }, [engineSearch, engineCategory])
 
   if (modal !== 'connection') return null
 
   const activeEngine = ENGINE_CATALOG.find((e) => e.dbType === dbType) ?? ENGINE_CATALOG[0]
-  const supportedList = filteredEngines.filter((e) => e.available)
-  const roadmapList = filteredEngines.filter((e) => !e.available)
+
+  const selectEngine = (eng: EngineCatalogItem): void => {
+    if (!eng.available || !eng.dbType) return
+    const next = eng.dbType
+    setDbType(next)
+    setConfigTab('general')
+    setTestMsg(null)
+    if (next === 'mysql') {
+      setPort(3306)
+      if (!username || username === 'postgres') setUsername('root')
+    } else if (next === 'postgres') {
+      setPort(5432)
+      if (!username || username === 'root') setUsername('postgres')
+    } else {
+      setPort(0)
+    }
+    setStep('configure')
+  }
 
   const buildInput = (): ConnectionInput => ({
     id: existing?.id,
     groupId: groupId || null,
     name:
       name.trim() ||
-      (dbType === 'sqlite' ? filePath.split(/[\\/]/).pop() || 'SQLite' : `${activeEngine.name} (${host})`),
+      (dbType === 'sqlite'
+        ? filePath.split(/[\\/]/).pop() || 'SQLite'
+        : `${activeEngine.name} (${host})`),
     dbType,
     host,
     port,
@@ -232,22 +298,6 @@ export const ConnectionModal: React.FC = () => {
         }
       : undefined
   })
-
-  const handleDbTypeChange = (next: DbType): void => {
-    setDbType(next)
-    setTestMsg(null)
-    if (next === 'sqlite') {
-      if (configTab === 'ssl' || configTab === 'ssh') setConfigTab('general')
-      return
-    }
-    if (next === 'mysql') {
-      if (port === 5432 || port === 0) setPort(3306)
-      if (!username || username === 'postgres') setUsername('root')
-    } else if (next === 'postgres') {
-      if (port === 3306 || port === 0) setPort(5432)
-      if (!username || username === 'root') setUsername('postgres')
-    }
-  }
 
   const handleTest = async (): Promise<void> => {
     setTesting(true)
@@ -290,123 +340,167 @@ export const ConnectionModal: React.FC = () => {
       onClick={() => setModal(null)}
     >
       <div
-        className="w-full max-w-3xl h-[540px] max-h-[86vh] rounded-xl border dh-border-strong dh-surface shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-2xl h-[520px] max-h-[86vh] rounded-xl border dh-border-strong dh-surface shadow-2xl overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Modal Header */}
-        <div className="h-11 shrink-0 flex items-center justify-between px-4 border-b dh-border">
-          <div className="flex items-center gap-2">
-            <span
-              className="w-2.5 h-2.5 rounded-full"
-              style={{ backgroundColor: activeEngine.accent }}
-            />
-            <h2 className="text-[13px] font-semibold">
-              {existing ? `Edit Connection — ${existing.name}` : `New ${activeEngine.name} Connection`}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => setModal(null)}
-            className="h-7 w-7 dh-btn dh-muted"
-            title="Close"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        {/* Step 1: Navicat-style Dedicated Database Engine Picker Grid */}
+        {step === 'select' ? (
+          <>
+            <div className="h-12 shrink-0 flex items-center justify-between px-4 border-b dh-border">
+              <div>
+                <h2 className="text-[13.5px] font-semibold">New Connection</h2>
+                <p className="text-[11px] dh-subtle">Select a database engine to configure</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="h-7 w-7 dh-btn dh-muted"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
-        {/* Split Body: Left Scalable Engine List | Right Navicat-style Tabbed Form */}
-        <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* Left Engine Selector Rail */}
-          <aside className="w-52 shrink-0 flex flex-col border-r dh-border dh-sidebar">
-            <div className="p-2.5 border-b dh-border">
-              <div className="relative">
+            {/* Search + Category Filter Bar */}
+            <div className="px-4 py-3 border-b dh-border dh-sidebar flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                {ENGINE_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setEngineCategory(cat)}
+                    className={`h-7 px-2.5 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer ${
+                      engineCategory === cat
+                        ? 'bg-blue-600 text-white'
+                        : 'dh-muted hover:text-current hover:bg-slate-500/10'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-48">
                 <Search className="w-3.5 h-3.5 dh-subtle absolute left-2.5 top-2 pointer-events-none" />
                 <input
+                  autoFocus
                   value={engineSearch}
                   onChange={(e) => setEngineSearch(e.target.value)}
-                  placeholder="Search database..."
+                  placeholder="Search engine..."
                   className="w-full h-7 pl-8 pr-2 text-xs dh-input"
                 />
               </div>
             </div>
 
-            <div className="flex-1 overflow-auto p-2 space-y-3">
-              {supportedList.length > 0 && (
-                <div className="space-y-1">
-                  <div className="px-2 text-[10px] font-semibold uppercase tracking-wider dh-subtle">
-                    Databases ({supportedList.length})
-                  </div>
-                  {supportedList.map((eng) => {
-                    const selected = eng.dbType === dbType
-                    return (
-                      <button
-                        key={eng.id}
-                        type="button"
-                        onClick={() => eng.dbType && handleDbTypeChange(eng.dbType)}
-                        className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2.5 transition-colors cursor-pointer border ${
-                          selected
-                            ? 'bg-blue-500/12 border-blue-500/40'
-                            : 'border-transparent hover:bg-slate-500/10'
-                        }`}
-                      >
-                        <div
-                          className="w-7 h-7 rounded-md flex items-center justify-center text-white shrink-0"
-                          style={{ backgroundColor: eng.accent }}
-                        >
-                          {eng.dbType === 'sqlite' ? (
-                            <HardDrive className="w-3.5 h-3.5" />
-                          ) : (
-                            <Database className="w-3.5 h-3.5" />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-medium truncate">{eng.name}</div>
-                          <div className="text-[10.5px] dh-subtle truncate">{eng.subtitle}</div>
-                        </div>
-                      </button>
-                    )
-                  })}
+            {/* Scrollable Multi-Column Engine Grid */}
+            <div className="flex-1 overflow-auto p-4">
+              {filteredEngines.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-xs dh-subtle">
+                  No matching database engines found.
                 </div>
-              )}
-
-              {roadmapList.length > 0 && (
-                <div className="space-y-1">
-                  <div className="px-2 text-[10px] font-semibold uppercase tracking-wider dh-subtle">
-                    More Engines (Soon)
-                  </div>
-                  {roadmapList.map((eng) => (
-                    <div
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {filteredEngines.map((eng) => (
+                    <button
                       key={eng.id}
-                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 opacity-45 select-none"
-                      title="Planned driver"
+                      type="button"
+                      disabled={!eng.available}
+                      onClick={() => selectEngine(eng)}
+                      className={`group p-3 rounded-lg border text-left flex items-center gap-3 transition-all ${
+                        eng.available
+                          ? 'dh-border-strong dh-elevated hover:border-blue-500/60 hover:bg-blue-500/8 cursor-pointer'
+                          : 'dh-border opacity-45 cursor-not-allowed'
+                      }`}
                     >
                       <div
-                        className="w-6 h-6 rounded-md flex items-center justify-center text-white shrink-0"
+                        className="w-9 h-9 rounded-lg flex items-center justify-center text-white shrink-0 shadow-2xs"
                         style={{ backgroundColor: eng.accent }}
                       >
-                        <Server className="w-3 h-3" />
+                        {eng.dbType === 'sqlite' ? (
+                          <HardDrive className="w-4 h-4" />
+                        ) : eng.available ? (
+                          <Database className="w-4 h-4" />
+                        ) : (
+                          <Server className="w-4 h-4" />
+                        )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-[11.5px] font-medium truncate">{eng.name}</div>
-                        <div className="text-[10px] dh-subtle truncate">{eng.subtitle}</div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[12.5px] font-semibold truncate">{eng.name}</span>
+                          {eng.available ? (
+                            <ChevronRight className="w-3.5 h-3.5 dh-subtle group-hover:text-blue-500 shrink-0" />
+                          ) : (
+                            <span className="text-[9.5px] uppercase px-1.5 py-0.5 rounded dh-surface dh-subtle shrink-0">
+                              Soon
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10.5px] dh-muted truncate mt-0.5">{eng.subtitle}</div>
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
-
-              {filteredEngines.length === 0 && (
-                <div className="px-2 py-4 text-center text-[11px] dh-subtle">
-                  No matching database engine
-                </div>
-              )}
             </div>
-          </aside>
 
-          {/* Right Form Panel with Navicat-style Config Tabs */}
-          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            <div className="h-11 shrink-0 flex items-center justify-between px-4 border-t dh-border dh-sidebar text-[11px] dh-subtle">
+              <span>
+                {ENGINE_CATALOG.filter((e) => e.available).length} ready ·{' '}
+                {ENGINE_CATALOG.filter((e) => !e.available).length} planned
+              </span>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="h-7 px-3 dh-btn dh-muted"
+              >
+                Cancel
+              </button>
+            </div>
+          </>
+        ) : (
+          /* Step 2: Full-Width Navicat-style Tabbed Configuration Form */
+          <>
+            <div className="h-12 shrink-0 flex items-center justify-between px-4 border-b dh-border">
+              <div className="flex items-center gap-2.5">
+                {!existing && (
+                  <button
+                    type="button"
+                    onClick={() => setStep('select')}
+                    className="h-7 px-2 dh-btn dh-muted border dh-border"
+                    title="Change Database Engine"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Engines
+                  </button>
+                )}
+                <div
+                  className="w-6 h-6 rounded-md flex items-center justify-center text-white shrink-0"
+                  style={{ backgroundColor: activeEngine.accent }}
+                >
+                  {dbType === 'sqlite' ? (
+                    <HardDrive className="w-3.5 h-3.5" />
+                  ) : (
+                    <Database className="w-3.5 h-3.5" />
+                  )}
+                </div>
+                <h2 className="text-[13.5px] font-semibold">
+                  {existing
+                    ? `Edit Connection — ${existing.name}`
+                    : `New ${activeEngine.name} Connection`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="h-7 w-7 dh-btn dh-muted"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
             {/* Config Sub-Tabs */}
-            <div className="h-9 shrink-0 flex items-center gap-4 px-4 border-b dh-border dh-sidebar">
+            <div className="h-9 shrink-0 flex items-center gap-5 px-4 border-b dh-border dh-sidebar">
               {configTabs
                 .filter((t) => !t.hidden)
                 .map((t) => {
@@ -436,13 +530,14 @@ export const ConnectionModal: React.FC = () => {
             </div>
 
             {/* Form Body */}
-            <div className="flex-1 overflow-auto p-4 space-y-3.5 text-xs">
+            <div className="flex-1 overflow-auto p-5 space-y-4 text-xs">
               {configTab === 'general' && (
                 <>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-3.5">
                     <label className="space-y-1.5 block">
                       <span className="dh-muted font-medium">Connection Name</span>
                       <input
+                        autoFocus
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         placeholder={`e.g. Local ${activeEngine.name}`}
@@ -493,7 +588,7 @@ export const ConnectionModal: React.FC = () => {
                     </label>
                   ) : (
                     <>
-                      <div className="grid grid-cols-4 gap-3">
+                      <div className="grid grid-cols-4 gap-3.5">
                         <label className="col-span-3 space-y-1.5 block">
                           <span className="dh-muted font-medium">Host</span>
                           <input
@@ -514,7 +609,7 @@ export const ConnectionModal: React.FC = () => {
                         </label>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-2 gap-3.5">
                         <label className="space-y-1.5 block">
                           <span className="dh-muted font-medium">Username</span>
                           <input
@@ -563,7 +658,7 @@ export const ConnectionModal: React.FC = () => {
                   </label>
 
                   {sslEnabled && (
-                    <div className="p-3 rounded-lg border dh-border dh-elevated space-y-2.5">
+                    <div className="p-3.5 rounded-lg border dh-border dh-elevated space-y-2">
                       <label className="inline-flex items-center gap-2 cursor-pointer dh-muted">
                         <input
                           type="checkbox"
@@ -592,8 +687,8 @@ export const ConnectionModal: React.FC = () => {
                   </label>
 
                   {sshEnabled && (
-                    <div className="p-3 rounded-lg border dh-border dh-elevated space-y-3">
-                      <div className="grid grid-cols-4 gap-2.5">
+                    <div className="p-3.5 rounded-lg border dh-border dh-elevated space-y-3">
+                      <div className="grid grid-cols-4 gap-3">
                         <label className="col-span-3 space-y-1 block">
                           <span className="dh-muted">SSH Host</span>
                           <input
@@ -614,7 +709,7 @@ export const ConnectionModal: React.FC = () => {
                         </label>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-2 gap-3">
                         <label className="space-y-1 block">
                           <span className="dh-muted">SSH User</span>
                           <input
@@ -628,7 +723,9 @@ export const ConnectionModal: React.FC = () => {
                           <span className="dh-muted">Auth Method</span>
                           <select
                             value={sshAuthType}
-                            onChange={(e) => setSshAuthType(e.target.value as 'password' | 'privateKey')}
+                            onChange={(e) =>
+                              setSshAuthType(e.target.value as 'password' | 'privateKey')
+                            }
                             className="w-full h-8 px-2.5 dh-input"
                           >
                             <option value="password">Password</option>
@@ -690,7 +787,7 @@ export const ConnectionModal: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/8 space-y-1.5">
+                  <div className="p-3.5 rounded-lg border border-amber-500/30 bg-amber-500/8 space-y-1.5">
                     <label className="inline-flex items-center gap-2 cursor-pointer text-amber-500 font-medium">
                       <input
                         type="checkbox"
@@ -724,47 +821,47 @@ export const ConnectionModal: React.FC = () => {
                 </div>
               )}
             </div>
-          </div>
-        </div>
 
-        {/* Footer Actions */}
-        <div className="h-12 shrink-0 flex items-center justify-between px-4 border-t dh-border dh-sidebar">
-          <button
-            type="button"
-            onClick={() => void handleTest()}
-            disabled={testing}
-            className="h-8 px-3 dh-btn border dh-border-strong dh-elevated"
-          >
-            {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            Test Connection
-          </button>
+            {/* Footer Actions */}
+            <div className="h-12 shrink-0 flex items-center justify-between px-4 border-t dh-border dh-sidebar">
+              <button
+                type="button"
+                onClick={() => void handleTest()}
+                disabled={testing}
+                className="h-8 px-3 dh-btn border dh-border-strong dh-elevated"
+              >
+                {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Test Connection
+              </button>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setModal(null)}
-              className="h-8 px-3 dh-btn dh-muted"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleSave(false)}
-              className="h-8 px-3 dh-btn border dh-border-strong dh-elevated"
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleSave(true)}
-              className="h-8 px-3.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-500 text-white cursor-pointer transition-colors"
-            >
-              Save & Connect
-            </button>
-          </div>
-        </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="h-8 px-3 dh-btn dh-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSave(false)}
+                  className="h-8 px-3 dh-btn border dh-border-strong dh-elevated"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSave(true)}
+                  className="h-8 px-3.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-500 text-white cursor-pointer transition-colors"
+                >
+                  Save & Connect
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   )
