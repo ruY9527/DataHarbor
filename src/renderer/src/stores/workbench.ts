@@ -165,6 +165,7 @@ interface WorkbenchState {
   openCloudTab: () => void
   openProTab: () => void
   openQueryBuilderTab: () => void
+  openLabTab: () => void
   restoreWorkspace: (ws: WorkspaceSnapshot) => void
   closeTab: (id: string) => void
   setActiveTab: (id: string) => void
@@ -774,6 +775,31 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       databaseName: get().activeDatabase,
       title: 'Query Builder',
       tabType: 'qbuilder',
+      sqlContent: '',
+      cursorPos: 0,
+      sortOrder: get().tabs.length,
+      updatedAt: Date.now()
+    }
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      tabRuntime: { ...s.tabRuntime, [tab.id]: { ...DEFAULT_RUNTIME } }
+    }))
+    get().persistTabs()
+  },
+
+  openLabTab: () => {
+    const existing = get().tabs.find((t) => t.tabType === 'lab')
+    if (existing) {
+      set({ activeTabId: existing.id })
+      return
+    }
+    const tab: TabRecord = {
+      id: genId('lab'),
+      connectionId: get().activeConnectionId,
+      databaseName: get().activeDatabase,
+      title: 'SQL Lab (v4)',
+      tabType: 'lab',
       sqlContent: '',
       cursorPos: 0,
       sortOrder: get().tabs.length,

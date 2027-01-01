@@ -33,6 +33,7 @@ import type {
   ScriptRunRequest,
   SqlNotebook,
   SqlRunbook,
+  SqlUnitTestCase,
   SqlValue,
   TabRecord,
   TableDesignerChange,
@@ -369,6 +370,47 @@ const api: DataHarborApi = {
     diffTableSnapshot: (connectionId: string, target: TableRef, snapshotId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.PRO_TABLE_SNAPSHOT_DIFF, connectionId, target, snapshotId),
     generateDailyReport: () => ipcRenderer.invoke(IPC_CHANNELS.PRO_DAILY_REPORT)
+  },
+  v4: {
+    runUnitTests: (connectionId: string, database: string, tests: SqlUnitTestCase[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_RUN_UNIT_TESTS, connectionId, database, tests),
+    checkIdempotency: (connectionId: string, database: string, sql: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_CHECK_IDEMPOTENCY, connectionId, database, sql),
+    probeBoundaries: (connectionId: string, database: string, sql: string, paramName: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_PROBE_BOUNDARIES, connectionId, database, sql, paramName),
+    uniqueConflicts: (connectionId: string, target: TableRef, columns: string[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_UNIQUE_CONFLICTS, connectionId, target, columns),
+    narrowingCheck: (connectionId: string, target: TableRef, column: string, maxLen: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_NARROWING_CHECK, connectionId, target, column, maxLen),
+    notNullCheck: (connectionId: string, target: TableRef, column: string, defaultVal: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_NOT_NULL_CHECK, connectionId, target, column, defaultVal),
+    verticalSplitDdl: (connectionId: string, target: TableRef, coldColumns: string[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_VERTICAL_SPLIT_DDL, connectionId, target, coldColumns),
+    horizontalShardDdl: (connectionId: string, target: TableRef, shardCount: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_HORIZONTAL_SHARD_DDL, connectionId, target, shardCount),
+    softDeleteDdl: (connectionId: string, target: TableRef) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_SOFT_DELETE_DDL, connectionId, target),
+    scanMissingAuditCols: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_SCAN_MISSING_AUDIT_COLS, connectionId, database),
+    onlineOscCmd: (connectionId: string, target: TableRef, alterClause: string, tool: 'gh-ost' | 'pt-osc') =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_ONLINE_OSC_CMD, connectionId, target, alterClause, tool),
+    scanZombieTables: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_SCAN_ZOMBIE_TABLES, connectionId, database),
+    auditWeakAccounts: (connectionId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_AUDIT_WEAK_ACCOUNTS, connectionId),
+    scanBrokenViews: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_SCAN_BROKEN_VIEWS, connectionId, database),
+    scanIdleLeaks: (connectionId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_SCAN_IDLE_LEAKS, connectionId),
+    checkCaseSensitivity: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_CHECK_CASE_SENSITIVITY, connectionId, database),
+    checkPgXid: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.V4_CHECK_PG_XID, connectionId),
+    broadcastQuery: (connectionIds: string[], sql: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_BROADCAST_QUERY, connectionIds, sql),
+    mergeSqliteFiles: (fileA: string, fileB: string, outFile: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_MERGE_SQLITE_FILES, fileA, fileB, outFile),
+    exportDdlTree: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V4_EXPORT_DDL_TREE, connectionId, database)
   },
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: ConnectionStatusInfo): void => {

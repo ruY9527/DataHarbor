@@ -331,6 +331,7 @@ export type TabType =
   | 'cloud'
   | 'pro'
   | 'qbuilder'
+  | 'lab'
 
 export interface TabRecord {
   id: string
@@ -1324,6 +1325,43 @@ export interface TableSnapshotDiffResult {
   rollbackSql: string[]
 }
 
+/** F301-F400: v4 Lab Pure Feature Types */
+export interface SqlUnitTestCase {
+  id: string
+  name: string
+  sql: string
+  expectedMinRows?: number
+  expectedMaxRows?: number
+  expectedFirstCell?: SqlValue
+}
+
+export interface SqlUnitTestResult {
+  id: string
+  name: string
+  passed: boolean
+  rowCount: number
+  durationMs: number
+  detail: string
+}
+
+export interface BoundaryProbeItem {
+  label: string
+  value: SqlValue
+  ok: boolean
+  rowCount?: number
+  error?: string
+}
+
+export interface BroadcastQueryItem {
+  connectionId: string
+  connectionName: string
+  ok: boolean
+  rowCount: number
+  durationMs: number
+  sample?: Record<string, SqlValue>
+  error?: string
+}
+
 export interface DataHarborApi {
   connections: {
     listGroups: () => Promise<ConnectionGroup[]>
@@ -1625,6 +1663,28 @@ export interface DataHarborApi {
     captureTableSnapshot: (connectionId: string, target: TableRef) => Promise<{ snapshotId: string; rowCount: number }>
     diffTableSnapshot: (connectionId: string, target: TableRef, snapshotId: string) => Promise<TableSnapshotDiffResult>
     generateDailyReport: () => Promise<string>
+  }
+  v4: {
+    runUnitTests: (connectionId: string, database: string, tests: SqlUnitTestCase[]) => Promise<SqlUnitTestResult[]>
+    checkIdempotency: (connectionId: string, database: string, sql: string) => Promise<{ idempotent: boolean; detail: string }>
+    probeBoundaries: (connectionId: string, database: string, sql: string, paramName: string) => Promise<BoundaryProbeItem[]>
+    uniqueConflicts: (connectionId: string, target: TableRef, columns: string[]) => Promise<{ conflictGroups: number; sampleRows: Record<string, SqlValue>[] }>
+    narrowingCheck: (connectionId: string, target: TableRef, column: string, maxLen: number) => Promise<{ violatingRows: number; maxObservedLen: number }>
+    notNullCheck: (connectionId: string, target: TableRef, column: string, defaultVal: string) => Promise<{ nullCount: number; backfillSql: string }>
+    verticalSplitDdl: (connectionId: string, target: TableRef, coldColumns: string[]) => Promise<string>
+    horizontalShardDdl: (connectionId: string, target: TableRef, shardCount: number) => Promise<string>
+    softDeleteDdl: (connectionId: string, target: TableRef) => Promise<string>
+    scanMissingAuditCols: (connectionId: string, database: string) => Promise<{ table: string; missing: string[]; alterSql: string }[]>
+    onlineOscCmd: (connectionId: string, target: TableRef, alterClause: string, tool: 'gh-ost' | 'pt-osc') => Promise<string>
+    scanZombieTables: (connectionId: string, database: string) => Promise<{ table: string; rowCount: number; reason: string }[]>
+    auditWeakAccounts: (connectionId: string) => Promise<{ account: string; risk: string }[]>
+    scanBrokenViews: (connectionId: string, database: string) => Promise<{ view: string; error: string }[]>
+    scanIdleLeaks: (connectionId: string) => Promise<{ host: string; user: string; idleCount: number; maxSleepSec: number }[]>
+    checkCaseSensitivity: (connectionId: string, database: string) => Promise<{ table: string; issue: string }[]>
+    checkPgXid: (connectionId: string) => Promise<{ database: string; xidAge: number; pctOfLimit: number }[]>
+    broadcastQuery: (connectionIds: string[], sql: string) => Promise<BroadcastQueryItem[]>
+    mergeSqliteFiles: (fileA: string, fileB: string, outFile: string) => Promise<{ tablesMerged: number; rowsMerged: number }>
+    exportDdlTree: (connectionId: string, database: string) => Promise<{ dirPath: string; filesWritten: number } | null>
   }
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => () => void
 }

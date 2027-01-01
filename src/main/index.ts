@@ -23,6 +23,7 @@ import { CloudNativeService } from './core/cloud-native-service'
 import { DataHarborMcpServer } from './core/mcp-server'
 import { TempWriteWindowManager } from './core/v3-enhancements'
 import { ProToolsService } from './core/pro-tools-service'
+import { V4LabService } from './core/v4-lab-service'
 import { registerIpcHandlers } from './ipc'
 
 let mainWindow: BrowserWindow | null = null
@@ -128,6 +129,7 @@ app.whenReady().then(() => {
   cloudNative = new CloudNativeService(connections, store)
   mcpServer = new DataHarborMcpServer(connections, executor, store)
   const proTools = new ProToolsService(connections, store)
+  const v4Lab = new V4LabService(connections)
 
   registerIpcHandlers({
     store,
@@ -148,6 +150,7 @@ app.whenReady().then(() => {
     mcpServer,
     tempWriteWindows,
     proTools,
+    v4Lab,
     portableMode,
     getWindow: () => mainWindow
   })

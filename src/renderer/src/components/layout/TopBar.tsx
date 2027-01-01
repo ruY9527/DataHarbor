@@ -21,7 +21,8 @@ import {
   BookOpen,
   Cloud,
   Wrench,
-  Layers
+  Layers,
+  FlaskConical
 } from 'lucide-react'
 import { useWorkbenchStore } from '../../stores/workbench'
 import { t } from '../../lib/i18n'
@@ -73,6 +74,7 @@ export const TopBar: React.FC = () => {
     openCloudTab,
     openProTab,
     openQueryBuilderTab,
+    openLabTab,
     openDesignerTab,
     openExportModal,
     setModal,
@@ -213,6 +215,12 @@ export const TopBar: React.FC = () => {
           label="Builder"
           title="Visual Query Builder (F300)"
           onClick={() => openQueryBuilderTab()}
+        />
+        <RibbonBtn
+          icon={<FlaskConical className="w-[18px] h-[18px] text-emerald-400" />}
+          label="SQL Lab"
+          title="SQL Unit Tests, Finance/Benford, Geo, Broadcast & DBML/LaTeX (F301-F400)"
+          onClick={() => openLabTab()}
         />
         <RibbonBtn
           icon={<Boxes className="w-[18px] h-[18px] text-violet-400" />}

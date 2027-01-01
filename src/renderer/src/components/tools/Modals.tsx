@@ -19,6 +19,7 @@ export const GlobalModals: React.FC = () => {
     openAnalyticsTab,
     openProTab,
     openQueryBuilderTab,
+    openLabTab,
     settings,
     updateSettings,
     aiConfig,
@@ -64,6 +65,7 @@ export const GlobalModals: React.FC = () => {
       { label: 'Open Analytics, Charts & BI', hint: 'F061-F070', run: () => openAnalyticsTab() },
       { label: 'Open Pro Studio (Refactor / Search DB / Data Diff)', hint: 'F201-F299', run: () => openProTab() },
       { label: 'Open Visual Query Builder', hint: 'F300', run: () => openQueryBuilderTab() },
+      { label: 'Open SQL Lab (Tests / Finance / Geo / DBML / Broadcast)', hint: 'F301-F400', run: () => openLabTab() },
       { label: 'Open Schema Diff & Sync', hint: 'Phase 3', run: () => openDiffTab() },
       {
         label: 'Open ER Diagram',
@@ -109,6 +111,7 @@ export const GlobalModals: React.FC = () => {
                     a.label.startsWith('Open Analytics') ||
                     a.label.startsWith('Open Pro') ||
                     a.label.startsWith('Open Visual') ||
+                    a.label.startsWith('Open SQL Lab') ||
                     a.label.startsWith('Toggle')
                   ) {
                     setModal(null)

@@ -216,7 +216,29 @@ export const IPC_CHANNELS = {
   PRO_SHORTEST_JOIN_PATH: 'pro:shortestJoinPath',
   PRO_TABLE_SNAPSHOT_CAPTURE: 'pro:tableSnapshotCapture',
   PRO_TABLE_SNAPSHOT_DIFF: 'pro:tableSnapshotDiff',
-  PRO_DAILY_REPORT: 'pro:dailyReport'
+  PRO_DAILY_REPORT: 'pro:dailyReport',
+
+  // v4 Pure Features Lab (F301-F400)
+  V4_RUN_UNIT_TESTS: 'v4:runUnitTests',
+  V4_CHECK_IDEMPOTENCY: 'v4:checkIdempotency',
+  V4_PROBE_BOUNDARIES: 'v4:probeBoundaries',
+  V4_UNIQUE_CONFLICTS: 'v4:uniqueConflicts',
+  V4_NARROWING_CHECK: 'v4:narrowingCheck',
+  V4_NOT_NULL_CHECK: 'v4:notNullCheck',
+  V4_VERTICAL_SPLIT_DDL: 'v4:verticalSplitDdl',
+  V4_HORIZONTAL_SHARD_DDL: 'v4:horizontalShardDdl',
+  V4_SOFT_DELETE_DDL: 'v4:softDeleteDdl',
+  V4_SCAN_MISSING_AUDIT_COLS: 'v4:scanMissingAuditCols',
+  V4_ONLINE_OSC_CMD: 'v4:onlineOscCmd',
+  V4_SCAN_ZOMBIE_TABLES: 'v4:scanZombieTables',
+  V4_AUDIT_WEAK_ACCOUNTS: 'v4:auditWeakAccounts',
+  V4_SCAN_BROKEN_VIEWS: 'v4:scanBrokenViews',
+  V4_SCAN_IDLE_LEAKS: 'v4:scanIdleLeaks',
+  V4_CHECK_CASE_SENSITIVITY: 'v4:checkCaseSensitivity',
+  V4_CHECK_PG_XID: 'v4:checkPgXid',
+  V4_BROADCAST_QUERY: 'v4:broadcastQuery',
+  V4_MERGE_SQLITE_FILES: 'v4:mergeSqliteFiles',
+  V4_EXPORT_DDL_TREE: 'v4:exportDdlTree'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]

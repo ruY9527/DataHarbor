@@ -35,6 +35,7 @@ import type {
   ScriptRunRequest,
   SqlNotebook,
   SqlRunbook,
+  SqlUnitTestCase,
   SqlValue,
   TabRecord,
   TableDesignerChange,
@@ -58,6 +59,7 @@ import type { GovernanceService } from '../core/governance-service'
 import type { CloudNativeService } from '../core/cloud-native-service'
 import type { DataHarborMcpServer } from '../core/mcp-server'
 import type { ProToolsService } from '../core/pro-tools-service'
+import type { V4LabService } from '../core/v4-lab-service'
 import {
   buildOfflineHtmlSnapshot,
   buildRedisNamespaceTree,
@@ -97,6 +99,7 @@ export interface AppContext {
   mcpServer: DataHarborMcpServer
   tempWriteWindows: TempWriteWindowManager
   proTools: ProToolsService
+  v4Lab: V4LabService
   portableMode: boolean
   getWindow: () => BrowserWindow | null
 }
@@ -1046,4 +1049,99 @@ export function registerIpcHandlers(ctx: AppContext): void {
       ctx.proTools.diffTableSnapshot(connectionId, target, snapshotId)
   )
   ipcMain.handle(IPC_CHANNELS.PRO_DAILY_REPORT, () => ctx.proTools.generateDailyReport())
+
+  // ---- F301-F400: v4 Lab Pure Features ----
+  ipcMain.handle(
+    IPC_CHANNELS.V4_RUN_UNIT_TESTS,
+    (_e, connectionId: string, database: string, tests: SqlUnitTestCase[]) =>
+      ctx.v4Lab.runUnitTests(connectionId, database, tests)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_CHECK_IDEMPOTENCY,
+    (_e, connectionId: string, database: string, sql: string) =>
+      ctx.v4Lab.checkIdempotency(connectionId, database, sql)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_PROBE_BOUNDARIES,
+    (_e, connectionId: string, database: string, sql: string, paramName: string) =>
+      ctx.v4Lab.probeBoundaries(connectionId, database, sql, paramName)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_UNIQUE_CONFLICTS,
+    (_e, connectionId: string, target: TableRef, columns: string[]) =>
+      ctx.v4Lab.uniqueConflicts(connectionId, target, columns)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_NARROWING_CHECK,
+    (_e, connectionId: string, target: TableRef, column: string, maxLen: number) =>
+      ctx.v4Lab.narrowingCheck(connectionId, target, column, maxLen)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_NOT_NULL_CHECK,
+    (_e, connectionId: string, target: TableRef, column: string, defaultVal: string) =>
+      ctx.v4Lab.notNullCheck(connectionId, target, column, defaultVal)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_VERTICAL_SPLIT_DDL,
+    (_e, connectionId: string, target: TableRef, coldColumns: string[]) =>
+      ctx.v4Lab.verticalSplitDdl(connectionId, target, coldColumns)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_HORIZONTAL_SHARD_DDL,
+    (_e, connectionId: string, target: TableRef, shardCount: number) =>
+      ctx.v4Lab.horizontalShardDdl(connectionId, target, shardCount)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_SOFT_DELETE_DDL,
+    (_e, connectionId: string, target: TableRef) => ctx.v4Lab.softDeleteDdl(connectionId, target)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_SCAN_MISSING_AUDIT_COLS,
+    (_e, connectionId: string, database: string) =>
+      ctx.v4Lab.scanMissingAuditCols(connectionId, database)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_ONLINE_OSC_CMD,
+    (_e, connectionId: string, target: TableRef, alterClause: string, tool: 'gh-ost' | 'pt-osc') =>
+      ctx.v4Lab.onlineOscCmd(connectionId, target, alterClause, tool)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_SCAN_ZOMBIE_TABLES,
+    (_e, connectionId: string, database: string) => ctx.v4Lab.scanZombieTables(connectionId, database)
+  )
+  ipcMain.handle(IPC_CHANNELS.V4_AUDIT_WEAK_ACCOUNTS, (_e, connectionId: string) =>
+    ctx.v4Lab.auditWeakAccounts(connectionId)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_SCAN_BROKEN_VIEWS,
+    (_e, connectionId: string, database: string) => ctx.v4Lab.scanBrokenViews(connectionId, database)
+  )
+  ipcMain.handle(IPC_CHANNELS.V4_SCAN_IDLE_LEAKS, (_e, connectionId: string) =>
+    ctx.v4Lab.scanIdleLeaks(connectionId)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_CHECK_CASE_SENSITIVITY,
+    (_e, connectionId: string, database: string) =>
+      ctx.v4Lab.checkCaseSensitivity(connectionId, database)
+  )
+  ipcMain.handle(IPC_CHANNELS.V4_CHECK_PG_XID, (_e, connectionId: string) =>
+    ctx.v4Lab.checkPgXid(connectionId)
+  )
+  ipcMain.handle(IPC_CHANNELS.V4_BROADCAST_QUERY, (_e, connectionIds: string[], sql: string) =>
+    ctx.v4Lab.broadcastQuery(connectionIds, sql)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V4_MERGE_SQLITE_FILES,
+    (_e, fileA: string, fileB: string, outFile: string) =>
+      ctx.v4Lab.mergeSqliteFiles(fileA, fileB, outFile)
+  )
+  ipcMain.handle(IPC_CHANNELS.V4_EXPORT_DDL_TREE, async (_e, connectionId: string, database: string) => {
+    const win = ctx.getWindow()
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: 'Select Output Folder for Git-Friendly DDL Tree',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    return ctx.v4Lab.exportDdlTree(connectionId, database, res.filePaths[0])
+  })
 }
