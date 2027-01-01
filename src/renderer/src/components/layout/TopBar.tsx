@@ -17,6 +17,32 @@ import {
 } from 'lucide-react'
 import { useWorkbenchStore } from '../../stores/workbench'
 
+interface RibbonBtnProps {
+  icon: React.ReactNode
+  label: string
+  onClick: () => void
+  accent?: boolean
+  title?: string
+}
+
+const RibbonBtn: React.FC<RibbonBtnProps> = ({ icon, label, onClick, accent, title }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    title={title || label}
+    className={`h-12 min-w-[56px] px-2.5 flex flex-col items-center justify-center gap-1 rounded-lg transition-colors cursor-pointer ${
+      accent
+        ? 'text-blue-500 hover:bg-blue-500/12'
+        : 'dh-muted hover:text-current hover:bg-slate-500/10'
+    }`}
+  >
+    <span className="shrink-0 pointer-events-none">{icon}</span>
+    <span className="text-[10.5px] font-medium leading-none whitespace-nowrap pointer-events-none">
+      {label}
+    </span>
+  </button>
+)
+
 export const TopBar: React.FC = () => {
   const {
     connections,
@@ -51,27 +77,6 @@ export const TopBar: React.FC = () => {
     }
   }
 
-  const RibbonBtn: React.FC<{
-    icon: React.ReactNode
-    label: string
-    onClick: () => void
-    accent?: boolean
-    title?: string
-  }> = ({ icon, label, onClick, accent, title }) => (
-    <button
-      onClick={onClick}
-      title={title || label}
-      className={`h-12 min-w-[56px] px-2.5 flex flex-col items-center justify-center gap-1 rounded-lg transition-colors cursor-pointer ${
-        accent
-          ? 'text-blue-500 hover:bg-blue-500/12'
-          : 'dh-muted hover:text-current hover:bg-slate-500/10'
-      }`}
-    >
-      <span className="shrink-0">{icon}</span>
-      <span className="text-[10.5px] font-medium leading-none whitespace-nowrap">{label}</span>
-    </button>
-  )
-
   return (
     <header className="h-[58px] shrink-0 flex items-center justify-between gap-3 px-3 border-b dh-border dh-surface select-none">
       {/* Left: Brand + Navicat-inspired Big-Icon Ribbon */}
@@ -104,7 +109,8 @@ export const TopBar: React.FC = () => {
           title="Create Table Designer"
           onClick={() => {
             if (!activeConnectionId || !activeDatabase) {
-              pushToast({ level: 'warn', text: 'Connect to a database first to create a table.' })
+              pushToast({ level: 'warn', text: 'Create and connect to a database first to design a table.' })
+              setModal('connection', null)
               return
             }
             openDesignerTab(activeConnectionId, { database: activeDatabase, table: '' }, true)
@@ -119,7 +125,8 @@ export const TopBar: React.FC = () => {
           title="ER Relationship Diagram"
           onClick={() => {
             if (!activeConnectionId || !activeDatabase) {
-              pushToast({ level: 'warn', text: 'Connect to a database first to view the ER model.' })
+              pushToast({ level: 'warn', text: 'Create and connect to a database first to view the ER model.' })
+              setModal('connection', null)
               return
             }
             openErTab(activeConnectionId, activeDatabase)
@@ -137,7 +144,8 @@ export const TopBar: React.FC = () => {
           title="Streaming Export"
           onClick={() => {
             if (!activeConnectionId) {
-              pushToast({ level: 'warn', text: 'Connect to a database before exporting.' })
+              pushToast({ level: 'warn', text: 'Create and connect to a database first before exporting.' })
+              setModal('connection', null)
               return
             }
             openExportModal({

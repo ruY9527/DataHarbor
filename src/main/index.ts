@@ -25,9 +25,9 @@ function createWindow(): BrowserWindow {
     height: 900,
     minWidth: 1024,
     minHeight: 680,
-    show: false,
+    show: true,
     title: 'DataHarbor',
-    backgroundColor: '#0f172a',
+    backgroundColor: '#0c0e12',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -37,8 +37,9 @@ function createWindow(): BrowserWindow {
     }
   })
 
-  win.on('ready-to-show', () => {
-    win.show()
+  win.webContents.on('did-finish-load', () => {
+    win.focus()
+    win.webContents.focus()
   })
 
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
@@ -63,6 +64,16 @@ function createWindow(): BrowserWindow {
 
   return win
 }
+
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+
+process.on('uncaughtException', (err) => {
+  console.error('DataHarbor uncaughtException:', err)
+})
+
+process.on('unhandledRejection', (reason) => {
+  console.error('DataHarbor unhandledRejection:', reason)
+})
 
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.dataharbor.app')

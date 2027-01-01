@@ -158,14 +158,18 @@ export const App: React.FC = () => {
       <ConnectionModal />
       <GlobalModals />
 
-      {/* Floating Toast Notifications */}
+      {/* Floating Toast Notifications — top-center so toolbar feedback is impossible to miss */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-9 right-4 z-[60] flex flex-col gap-2 pointer-events-none">
+        <div className="fixed top-[66px] left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-2 pointer-events-none">
           {toasts.map((t) => (
             <div
               key={t.id}
               className={cn(
-                'pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-lg border shadow-lg text-xs dh-surface dh-border-strong min-w-[240px] max-w-[380px]'
+                'pointer-events-auto flex items-center gap-2 px-3.5 py-2 rounded-lg border shadow-xl text-xs font-medium dh-surface min-w-[260px] max-w-[460px]',
+                t.level === 'warn' && 'border-amber-500/40',
+                t.level === 'error' && 'border-rose-500/40',
+                t.level === 'success' && 'border-emerald-500/40',
+                t.level === 'info' && 'dh-border-strong'
               )}
             >
               {t.level === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />}

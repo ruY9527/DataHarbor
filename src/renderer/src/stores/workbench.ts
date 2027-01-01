@@ -277,12 +277,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
               }
             ]
 
+      const initialRuntime: Record<string, TabRuntime> = {}
+      for (const t of initialTabs) {
+        initialRuntime[t.id] = { ...DEFAULT_RUNTIME, pageSize: settings.defaultLimit }
+      }
+
       set({
         groups,
         connections,
         statuses,
         tabs: initialTabs,
         activeTabId: initialTabs[0]?.id ?? null,
+        tabRuntime: initialRuntime,
         activeConnectionId: initialTabs[0]?.connectionId ?? connections[0]?.id ?? null,
         activeDatabase: initialTabs[0]?.databaseName ?? connections[0]?.defaultDb ?? '',
         history,

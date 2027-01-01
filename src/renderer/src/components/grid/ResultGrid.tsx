@@ -33,6 +33,10 @@ interface Props {
   tab: TabRecord
 }
 
+const EMPTY_ROWS: Record<string, SqlValue>[] = []
+const EMPTY_EDITS: Record<string, Record<string, SqlValue>> = {}
+const EMPTY_KEYS: string[] = []
+
 export const ResultGrid: React.FC<Props> = ({ tab }) => {
   const {
     connections,
@@ -63,14 +67,15 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
 
   const parentRef = useRef<HTMLDivElement | null>(null)
 
-  const dirtyEdits = runtime?.dirtyEdits ?? {}
-  const deletedRowKeys = runtime?.deletedRowKeys ?? []
-  const newRows = runtime?.newRows ?? []
+  const dirtyEdits = runtime?.dirtyEdits ?? EMPTY_EDITS
+  const deletedRowKeys = runtime?.deletedRowKeys ?? EMPTY_KEYS
+  const newRows = runtime?.newRows ?? EMPTY_ROWS
   const hasDirtyChanges =
     Object.keys(dirtyEdits).length > 0 || deletedRowKeys.length > 0 || newRows.length > 0
 
   const displayRows = useMemo(() => {
-    const base = result?.rows ?? []
+    const base = result?.rows ?? EMPTY_ROWS
+    if (newRows.length === 0) return base
     return [...base, ...newRows]
   }, [result?.rows, newRows])
 
@@ -555,7 +560,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
 
       {/* Preview SQL & Commit Modal */}
       {previewSql && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
           <div className="w-full max-w-2xl rounded-xl border dh-border-strong dh-surface shadow-2xl overflow-hidden">
             <div className="h-11 px-4 flex items-center justify-between border-b dh-border">
               <span className="text-sm font-semibold">
