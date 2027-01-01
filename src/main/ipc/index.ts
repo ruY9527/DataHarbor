@@ -1,4 +1,4 @@
-import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
@@ -9,26 +9,32 @@ import type {
   AuditLogEntry,
   BackupRequest,
   BenchmarkRequest,
+  BusinessMetricTerm,
   CellMutation,
   CodeGenLanguage,
   CommitMutationsRequest,
   ConnectionConfig,
   ConnectionInput,
   DashboardConfig,
+  DataQualityRule,
   DataSyncRequest,
   DbType,
   ExportFormat,
   ExportRequest,
   ExportedConnectionConfig,
   FavoriteObject,
+  FederatedJoinRequest,
   ImportRequest,
   MockDataRequest,
   PageRequest,
+  QueryParamPreset,
   QueryRequest,
   SavedSnippet,
   ScheduledJob,
   SchemaDiffRequest,
   ScriptRunRequest,
+  SqlNotebook,
+  SqlRunbook,
   SqlValue,
   TabRecord,
   TableDesignerChange,
@@ -48,6 +54,17 @@ import type { MetadataToolsService } from '../core/metadata-tools'
 import type { OpsService } from '../core/ops-service'
 import type { DataPipelineService } from '../core/data-pipeline'
 import type { EcosystemService } from '../core/ecosystem-service'
+import type { GovernanceService } from '../core/governance-service'
+import type { CloudNativeService } from '../core/cloud-native-service'
+import type { DataHarborMcpServer } from '../core/mcp-server'
+import {
+  buildOfflineHtmlSnapshot,
+  buildRedisNamespaceTree,
+  diffExplainPlans,
+  generateServerVarAlignSql,
+  TempWriteWindowManager,
+  verifyAuditHashChain
+} from '../core/v3-enhancements'
 import {
   checkDangerousSql,
   decryptConnectionBundle,
@@ -74,6 +91,11 @@ export interface AppContext {
   ops: OpsService
   pipeline: DataPipelineService
   ecosystem: EcosystemService
+  governance: GovernanceService
+  cloudNative: CloudNativeService
+  mcpServer: DataHarborMcpServer
+  tempWriteWindows: TempWriteWindowManager
+  portableMode: boolean
   getWindow: () => BrowserWindow | null
 }
 
@@ -88,7 +110,16 @@ const DEFAULT_DB_PORTS: Record<DbType, number> = {
   clickhouse: 8123,
   mongodb: 27017,
   mssql: 1433,
-  oracle: 1521
+  oracle: 1521,
+  elasticsearch: 9200,
+  neo4j: 7687,
+  influxdb: 8086,
+  cassandra: 9042,
+  supabase: 5432,
+  neon: 5432,
+  turso: 0,
+  bigquery: 443,
+  snowflake: 443
 }
 
 function buildTempConfig(input: ConnectionInput, existing?: ConnectionConfig | null): ConnectionConfig {
@@ -698,4 +729,198 @@ export function registerIpcHandlers(ctx: AppContext): void {
   ipcMain.handle(IPC_CHANNELS.APP_CHECK_UPDATE, () =>
     ctx.ecosystem.checkUpdate(app.getVersion())
   )
+
+  // ---- F101-F150: v3 Enhancements ----
+  ipcMain.handle(
+    IPC_CHANNELS.V3_REDIS_TREE,
+    async (_e, connectionId: string, database: string, delimiter = ':') => {
+      const objs = await ctx.connections.listObjects(connectionId, database)
+      return buildRedisNamespaceTree(objs.map((o) => o.name), delimiter)
+    }
+  )
+  ipcMain.handle(IPC_CHANNELS.V3_TEMP_WRITE_WINDOW, (_e, connectionId: string, minutes: number) =>
+    ctx.tempWriteWindows.unlock(connectionId, minutes)
+  )
+  ipcMain.handle(IPC_CHANNELS.V3_VERIFY_AUDIT_CHAIN, () =>
+    verifyAuditHashChain(ctx.store.listAuditLogsWithHash(2000))
+  )
+  ipcMain.handle(IPC_CHANNELS.V3_PARAM_PRESETS_LIST, () => ctx.store.listParamPresets())
+  ipcMain.handle(
+    IPC_CHANNELS.V3_PARAM_PRESETS_SAVE,
+    (_e, preset: Omit<QueryParamPreset, 'id' | 'updatedAt'> & { id?: string }) =>
+      ctx.store.saveParamPreset(preset)
+  )
+  ipcMain.handle(IPC_CHANNELS.V3_SERVER_VARS_ALIGN_SQL, async (_e, sourceId: string, targetId: string) => {
+    const diffs = await ctx.ops.diffServerVars(sourceId, targetId)
+    const cfg = ctx.connections.getConfig(targetId)
+    return generateServerVarAlignSql(diffs, cfg.dbType)
+  })
+  ipcMain.handle(IPC_CHANNELS.V3_EXPLAIN_DIFF, (_e, leftText: string, rightText: string) =>
+    diffExplainPlans(leftText, rightText)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.V3_HTML_SNAPSHOT,
+    async (_e, title: string, columns: string[], rows: Record<string, SqlValue>[]) => {
+      const win = ctx.getWindow()
+      const res = await dialog.showSaveDialog(win ?? undefined!, {
+        title: 'Save Read-Only HTML Snapshot',
+        defaultPath: `${title.replace(/[^a-zA-Z0-9_-]/g, '_') || 'snapshot'}.html`,
+        filters: [{ name: 'HTML', extensions: ['html'] }]
+      })
+      if (res.canceled || !res.filePath) return null
+      writeFileSync(res.filePath, buildOfflineHtmlSnapshot(title, columns, rows), 'utf8')
+      return res.filePath
+    }
+  )
+
+  // ---- F151-F160: Governance ----
+  ipcMain.handle(IPC_CHANNELS.GOV_DQ_LIST, () => ctx.store.listDqRules())
+  ipcMain.handle(IPC_CHANNELS.GOV_DQ_SAVE, (_e, rule: Omit<DataQualityRule, 'id'> & { id?: string }) =>
+    ctx.store.saveDqRule(rule)
+  )
+  ipcMain.handle(IPC_CHANNELS.GOV_DQ_RUN, (_e, connectionId: string) =>
+    ctx.governance.runDataQualityChecks(connectionId, ctx.store.listDqRules())
+  )
+  ipcMain.handle(IPC_CHANNELS.GOV_PII_SCAN, (_e, connectionId: string, database: string, schema?: string) =>
+    ctx.governance.scanPii(connectionId, database, schema)
+  )
+  ipcMain.handle(IPC_CHANNELS.GOV_MASKING_DUMP, async (_e, connectionId: string, database: string, filePath?: string) => {
+    let out = filePath
+    if (!out) {
+      const win = ctx.getWindow()
+      const res = await dialog.showSaveDialog(win ?? undefined!, {
+        title: 'Save Masked Production Dump',
+        defaultPath: `${database}_masked.sql`,
+        filters: [{ name: 'SQL', extensions: ['sql'] }]
+      })
+      if (res.canceled || !res.filePath) throw new Error('Cancelled')
+      out = res.filePath
+    }
+    return ctx.governance.runMaskingDump(connectionId, database, out)
+  })
+  ipcMain.handle(IPC_CHANNELS.GOV_LINEAGE, (_e, connectionId: string, database: string, schema?: string) =>
+    ctx.governance.buildColumnLineage(connectionId, database, schema)
+  )
+  ipcMain.handle(IPC_CHANNELS.GOV_GLOSSARY_LIST, () => ctx.store.listGlossary())
+  ipcMain.handle(
+    IPC_CHANNELS.GOV_GLOSSARY_SAVE,
+    (_e, term: Omit<BusinessMetricTerm, 'id' | 'updatedAt'> & { id?: string }) =>
+      ctx.store.saveGlossary(term)
+  )
+  ipcMain.handle(IPC_CHANNELS.GOV_COLD_ARCHIVE, (_e, connectionId: string, database: string) =>
+    ctx.governance.analyzeColdArchive(connectionId, database)
+  )
+  ipcMain.handle(IPC_CHANNELS.GOV_SEND_APPROVAL, (_e, webhookUrl: string, title: string, sql: string) =>
+    ctx.governance.sendApprovalWebhook(webhookUrl, title, sql)
+  )
+  ipcMain.handle(IPC_CHANNELS.GOV_SCHEMA_LINT, (_e, connectionId: string, database: string, schema?: string) =>
+    ctx.governance.lintSchemaDesign(connectionId, database, schema)
+  )
+  ipcMain.handle(IPC_CHANNELS.GOV_SQL_SECURITY_AUDIT, (_e, sql: string) =>
+    ctx.governance.auditSqlSecurity(sql)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.GOV_GDPR_PLAN,
+    (_e, connectionId: string, database: string, identifierColumn: string, identifierValue: string) =>
+      ctx.governance.generateGdprPlan(connectionId, database, identifierColumn, identifierValue)
+  )
+
+  // ---- F161-F180, F186: Cloud Native, Local Files & Federated Join ----
+  ipcMain.handle(IPC_CHANNELS.CLOUD_DOCKER_DISCOVER, () => ctx.cloudNative.discoverDocker())
+  ipcMain.handle(IPC_CHANNELS.CLOUD_DOCKER_CONTROL, (_e, containerId: string, action: 'start' | 'stop') =>
+    ctx.cloudNative.controlDocker(containerId, action)
+  )
+  ipcMain.handle(IPC_CHANNELS.CLOUD_K8S_SERVICES, (_e, namespace?: string) =>
+    ctx.cloudNative.listK8sServices(namespace)
+  )
+  ipcMain.handle(IPC_CHANNELS.CLOUD_ORM_MIGRATIONS, (_e, connectionId: string, database: string) =>
+    ctx.cloudNative.inspectOrmMigrations(connectionId, database)
+  )
+  ipcMain.handle(IPC_CHANNELS.CLOUD_SHADOW_DB, (_e, connectionId: string, database: string) =>
+    ctx.cloudNative.createShadowDb(connectionId, database)
+  )
+  ipcMain.handle(IPC_CHANNELS.CLOUD_MOCK_API_STATUS, () => ctx.cloudNative.getMockApiStatus())
+  ipcMain.handle(
+    IPC_CHANNELS.CLOUD_MOCK_API_TOGGLE,
+    (_e, enable: boolean, connectionId?: string, target?: TableRef, port?: number) =>
+      ctx.cloudNative.toggleMockApi(enable, connectionId, target, port)
+  )
+  ipcMain.handle(IPC_CHANNELS.CLOUD_SCAN_ENV, async (_e, dirPath?: string) => {
+    let dir = dirPath
+    if (!dir) {
+      const win = ctx.getWindow()
+      const res = await dialog.showOpenDialog(win ?? undefined!, {
+        title: 'Select Project Folder to Scan .env / docker-compose.yml',
+        properties: ['openDirectory']
+      })
+      if (res.canceled || !res.filePaths[0]) return []
+      dir = res.filePaths[0]
+    }
+    return ctx.cloudNative.scanEnvFolder(dir)
+  })
+  ipcMain.handle(IPC_CHANNELS.CLOUD_DRAG_QUERY_FILE, (_e, filePath: string) =>
+    ctx.cloudNative.dragQueryFile(filePath)
+  )
+  ipcMain.handle(IPC_CHANNELS.CLOUD_FEDERATED_JOIN, (_e, req: FederatedJoinRequest) =>
+    ctx.cloudNative.runFederatedJoin(req)
+  )
+
+  // ---- F181-F190: Collaboration (Notebooks & Runbooks) ----
+  ipcMain.handle(IPC_CHANNELS.COLLAB_NOTEBOOK_LIST, () => ctx.store.listNotebooks())
+  ipcMain.handle(
+    IPC_CHANNELS.COLLAB_NOTEBOOK_SAVE,
+    (_e, nb: Omit<SqlNotebook, 'id' | 'updatedAt'> & { id?: string }) => ctx.store.saveNotebook(nb)
+  )
+  ipcMain.handle(IPC_CHANNELS.COLLAB_NOTEBOOK_DELETE, (_e, id: string) =>
+    ctx.store.deleteNotebook(id)
+  )
+  ipcMain.handle(IPC_CHANNELS.COLLAB_RUNBOOK_LIST, () => ctx.store.listRunbooks())
+  ipcMain.handle(
+    IPC_CHANNELS.COLLAB_RUNBOOK_SAVE,
+    (_e, rb: Omit<SqlRunbook, 'id' | 'updatedAt'> & { id?: string }) => ctx.store.saveRunbook(rb)
+  )
+
+  // ---- F191-F200: Desktop Native, Self-Perf & MCP Server ----
+  ipcMain.handle(IPC_CHANNELS.NATIVE_DETACH_WINDOW, (_e, tabTitle: string) => {
+    const win = new BrowserWindow({
+      width: 1100,
+      height: 760,
+      title: `DataHarbor — ${tabTitle}`,
+      backgroundColor: '#0c0e12',
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: join(__dirname, '../preload/index.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    })
+    if (process.env['ELECTRON_RENDERER_URL']) {
+      void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    } else {
+      void win.loadFile(join(__dirname, '../renderer/index.html'))
+    }
+    return true
+  })
+  ipcMain.handle(IPC_CHANNELS.NATIVE_APP_PERF, () => {
+    const mem = process.memoryUsage()
+    return {
+      rssMb: Math.round(mem.rss / 1024 / 1024),
+      heapUsedMb: Math.round(mem.heapUsed / 1024 / 1024),
+      activeDrivers: ctx.connections.getStatuses().filter((s) => s.connected).length,
+      uptimeSeconds: Math.round(process.uptime()),
+      platform: `${process.platform}/${process.arch}`,
+      portableMode: ctx.portableMode
+    }
+  })
+  ipcMain.handle(IPC_CHANNELS.NATIVE_MCP_STATUS, () => ctx.mcpServer.getStatus())
+  ipcMain.handle(IPC_CHANNELS.NATIVE_MCP_TOGGLE, async (_e, enable: boolean, port?: number) => {
+    const targetPort = port ?? ctx.store.getSettings().mcpServerPort ?? 17910
+    if (enable) {
+      ctx.store.saveSettings({ mcpServerEnabled: true, mcpServerPort: targetPort })
+      return ctx.mcpServer.start(targetPort)
+    }
+    ctx.store.saveSettings({ mcpServerEnabled: false })
+    return ctx.mcpServer.stop()
+  })
 }

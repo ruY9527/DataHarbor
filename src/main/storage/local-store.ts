@@ -5,25 +5,31 @@ import type {
   AiConfigInput,
   AppSettings,
   AuditLogEntry,
+  BusinessMetricTerm,
   ConnectionConfig,
   ConnectionGroup,
   ConnectionInput,
   ConnectionSecret,
   DashboardConfig,
+  DataQualityRule,
   DbType,
   EnvTag,
   FavoriteObject,
   IamAuthConfig,
   ProxyConfig,
   QueryHistoryEntry,
+  QueryParamPreset,
   SavedSnippet,
   ScheduledJob,
+  SqlNotebook,
+  SqlRunbook,
   SshConfig,
   SslConfig,
   TabRecord,
   TabSnapshot,
   WorkspaceSnapshot
 } from '@shared/types'
+import { computeAuditHash } from '../core/v3-enhancements'
 import type { SecretVault } from './vault'
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -75,7 +81,16 @@ const DEFAULT_PORTS: Record<DbType, number> = {
   clickhouse: 8123,
   mongodb: 27017,
   mssql: 1433,
-  oracle: 1521
+  oracle: 1521,
+  elasticsearch: 9200,
+  neo4j: 7687,
+  influxdb: 8086,
+  cassandra: 9042,
+  supabase: 5432,
+  neon: 5432,
+  turso: 0,
+  bigquery: 443,
+  snowflake: 443
 }
 
 interface RawConnectionRow {
@@ -269,7 +284,8 @@ export class LocalStore {
       'ALTER TABLE connections ADD COLUMN proxy_config_json TEXT',
       'ALTER TABLE connections ADD COLUMN iam_config_json TEXT',
       'ALTER TABLE connections ADD COLUMN encrypted_proxy_password TEXT',
-      'ALTER TABLE connections ADD COLUMN encrypted_iam_secret TEXT'
+      'ALTER TABLE connections ADD COLUMN encrypted_iam_secret TEXT',
+      'ALTER TABLE audit_logs ADD COLUMN audit_hash TEXT'
     ]
     for (const ddl of extraCols) {
       try {
@@ -278,6 +294,54 @@ export class LocalStore {
         // column already exists
       }
     }
+
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS dq_rules (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        database_name TEXT NOT NULL,
+        table_name TEXT NOT NULL,
+        column_name TEXT,
+        rule_type TEXT NOT NULL,
+        threshold REAL NOT NULL DEFAULT 0,
+        custom_sql TEXT,
+        enabled INTEGER NOT NULL DEFAULT 1
+      );
+
+      CREATE TABLE IF NOT EXISTS business_glossary (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        domain TEXT NOT NULL DEFAULT '',
+        definition TEXT NOT NULL DEFAULT '',
+        sql_expression TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS param_presets (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        params_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS notebooks (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        connection_id TEXT,
+        database_name TEXT NOT NULL DEFAULT '',
+        cells_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS runbooks (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        steps_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `)
 
     const countRow = this.db.prepare('SELECT COUNT(*) as cnt FROM saved_snippets').get() as {
       cnt: number
@@ -872,13 +936,22 @@ export class LocalStore {
     }
   }
 
-  // ---- F019: Audit Logs ----
+  // ---- F019 & F119: Audit Logs with Tamper-Evident Hash Chain ----
   recordAuditLog(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): AuditLogEntry {
     const id = randomUUID()
     const createdAt = Date.now()
+    const last = this.db
+      .prepare('SELECT audit_hash FROM audit_logs WHERE audit_hash IS NOT NULL ORDER BY rowid DESC LIMIT 1')
+      .get() as { audit_hash?: string } | undefined
+    const auditHash = computeAuditHash(last?.audit_hash || 'GENESIS', {
+      action: entry.action,
+      detail: entry.detail,
+      status: entry.status,
+      createdAt
+    })
     this.db
       .prepare(
-        'INSERT INTO audit_logs (id, connection_id, connection_name, action, detail, status, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO audit_logs (id, connection_id, connection_name, action, detail, status, duration_ms, created_at, audit_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
       .run(
         id,
@@ -888,9 +961,37 @@ export class LocalStore {
         entry.detail,
         entry.status,
         entry.durationMs,
-        createdAt
+        createdAt,
+        auditHash
       )
     return { id, ...entry, createdAt }
+  }
+
+  listAuditLogsWithHash(limit = 1000): (AuditLogEntry & { hash?: string })[] {
+    const rows = this.db
+      .prepare('SELECT * FROM audit_logs ORDER BY rowid ASC LIMIT ?')
+      .all(limit) as {
+      id: string
+      connection_id: string | null
+      connection_name: string
+      action: string
+      detail: string
+      status: string
+      duration_ms: number
+      created_at: number
+      audit_hash?: string | null
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      connectionId: r.connection_id,
+      connectionName: r.connection_name,
+      action: r.action,
+      detail: r.detail,
+      status: r.status as AuditLogEntry['status'],
+      durationMs: r.duration_ms,
+      createdAt: r.created_at,
+      hash: r.audit_hash ?? undefined
+    }))
   }
 
   listAuditLogs(search?: string, limit = 300): AuditLogEntry[] {
@@ -1159,5 +1260,176 @@ export class LocalStore {
   // Keep unused type imports referenced cleanly for proxy/iam extensions
   getExtraConnectionConfig(config: ConnectionConfig): { proxy?: ProxyConfig; iam?: IamAuthConfig } {
     return { proxy: config.proxyConfig, iam: config.iamConfig }
+  }
+
+  // ---- F128: Param Presets ----
+  listParamPresets(): QueryParamPreset[] {
+    const rows = this.db.prepare('SELECT * FROM param_presets ORDER BY updated_at DESC').all() as {
+      id: string
+      name: string
+      params_json: string
+      updated_at: number
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      params: safeJsonParse(r.params_json) ?? {},
+      updatedAt: r.updated_at
+    }))
+  }
+
+  saveParamPreset(preset: Omit<QueryParamPreset, 'id' | 'updatedAt'> & { id?: string }): QueryParamPreset {
+    const id = preset.id ?? randomUUID()
+    const updatedAt = Date.now()
+    this.db
+      .prepare(
+        'INSERT INTO param_presets (id, name, params_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, params_json=excluded.params_json, updated_at=excluded.updated_at'
+      )
+      .run(id, preset.name, JSON.stringify(preset.params), updatedAt)
+    return { id, name: preset.name, params: preset.params, updatedAt }
+  }
+
+  // ---- F151: DQ Rules ----
+  listDqRules(): DataQualityRule[] {
+    const rows = this.db.prepare('SELECT * FROM dq_rules ORDER BY name').all() as {
+      id: string
+      name: string
+      connection_id: string
+      database_name: string
+      table_name: string
+      column_name: string | null
+      rule_type: string
+      threshold: number
+      custom_sql: string | null
+      enabled: number
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      connectionId: r.connection_id,
+      database: r.database_name,
+      table: r.table_name,
+      column: r.column_name ?? undefined,
+      ruleType: r.rule_type as DataQualityRule['ruleType'],
+      threshold: r.threshold,
+      customSql: r.custom_sql ?? undefined,
+      enabled: r.enabled === 1
+    }))
+  }
+
+  saveDqRule(rule: Omit<DataQualityRule, 'id'> & { id?: string }): DataQualityRule {
+    const id = rule.id ?? randomUUID()
+    this.db
+      .prepare(
+        'INSERT INTO dq_rules (id, name, connection_id, database_name, table_name, column_name, rule_type, threshold, custom_sql, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, table_name=excluded.table_name, column_name=excluded.column_name, rule_type=excluded.rule_type, threshold=excluded.threshold, custom_sql=excluded.custom_sql, enabled=excluded.enabled'
+      )
+      .run(
+        id,
+        rule.name,
+        rule.connectionId,
+        rule.database,
+        rule.table,
+        rule.column ?? null,
+        rule.ruleType,
+        rule.threshold,
+        rule.customSql ?? null,
+        rule.enabled ? 1 : 0
+      )
+    return { ...rule, id }
+  }
+
+  // ---- F155: Business Glossary ----
+  listGlossary(): BusinessMetricTerm[] {
+    const rows = this.db.prepare('SELECT * FROM business_glossary ORDER BY name').all() as {
+      id: string
+      name: string
+      domain: string
+      definition: string
+      sql_expression: string
+      updated_at: number
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      domain: r.domain,
+      definition: r.definition,
+      sqlExpression: r.sql_expression,
+      updatedAt: r.updated_at
+    }))
+  }
+
+  saveGlossary(term: Omit<BusinessMetricTerm, 'id' | 'updatedAt'> & { id?: string }): BusinessMetricTerm {
+    const id = term.id ?? randomUUID()
+    const updatedAt = Date.now()
+    this.db
+      .prepare(
+        'INSERT INTO business_glossary (id, name, domain, definition, sql_expression, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, domain=excluded.domain, definition=excluded.definition, sql_expression=excluded.sql_expression, updated_at=excluded.updated_at'
+      )
+      .run(id, term.name, term.domain, term.definition, term.sqlExpression, updatedAt)
+    return { id, ...term, updatedAt }
+  }
+
+  // ---- F181: SQL Notebooks ----
+  listNotebooks(): SqlNotebook[] {
+    const rows = this.db.prepare('SELECT * FROM notebooks ORDER BY updated_at DESC').all() as {
+      id: string
+      title: string
+      connection_id: string | null
+      database_name: string
+      cells_json: string
+      updated_at: number
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      connectionId: r.connection_id,
+      database: r.database_name,
+      cells: safeJsonParse(r.cells_json) ?? [],
+      updatedAt: r.updated_at
+    }))
+  }
+
+  saveNotebook(nb: Omit<SqlNotebook, 'id' | 'updatedAt'> & { id?: string }): SqlNotebook {
+    const id = nb.id ?? randomUUID()
+    const updatedAt = Date.now()
+    this.db
+      .prepare(
+        'INSERT INTO notebooks (id, title, connection_id, database_name, cells_json, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, connection_id=excluded.connection_id, database_name=excluded.database_name, cells_json=excluded.cells_json, updated_at=excluded.updated_at'
+      )
+      .run(id, nb.title, nb.connectionId, nb.database, JSON.stringify(nb.cells), updatedAt)
+    return { id, ...nb, updatedAt }
+  }
+
+  deleteNotebook(id: string): void {
+    this.db.prepare('DELETE FROM notebooks WHERE id = ?').run(id)
+  }
+
+  // ---- F184: SQL Runbooks ----
+  listRunbooks(): SqlRunbook[] {
+    const rows = this.db.prepare('SELECT * FROM runbooks ORDER BY updated_at DESC').all() as {
+      id: string
+      name: string
+      description: string
+      steps_json: string
+      updated_at: number
+    }[]
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      description: r.description,
+      steps: safeJsonParse(r.steps_json) ?? [],
+      updatedAt: r.updated_at
+    }))
+  }
+
+  saveRunbook(rb: Omit<SqlRunbook, 'id' | 'updatedAt'> & { id?: string }): SqlRunbook {
+    const id = rb.id ?? randomUUID()
+    const updatedAt = Date.now()
+    this.db
+      .prepare(
+        'INSERT INTO runbooks (id, name, description, steps_json, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, steps_json=excluded.steps_json, updated_at=excluded.updated_at'
+      )
+      .run(id, rb.name, rb.description, JSON.stringify(rb.steps), updatedAt)
+    return { id, ...rb, updatedAt }
   }
 }

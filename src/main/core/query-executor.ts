@@ -16,6 +16,7 @@ import type {
 } from '@shared/types'
 import { bindSqlParameters, formatSqlLiteral, isReadOnlySql, qualifyTable, quoteIdent, splitSqlStatements } from '../drivers/base'
 import { ConnectionManager } from './connection-manager'
+import type { TempWriteWindowManager } from './v3-enhancements'
 
 export interface HistoryRecorder {
   recordHistory(entry: Omit<QueryHistoryEntry, 'id'>): QueryHistoryEntry
@@ -23,16 +24,28 @@ export interface HistoryRecorder {
 
 /**
  * Pure Node.js query execution service.
- * Enforces read-only guards, tracks active queryIds for cancellation, and records history.
+ * Enforces read-only guards (respecting F113 timed temp write windows), tracks active queryIds, and records history.
  */
 export class QueryExecutor {
   private readonly connections: ConnectionManager
   private readonly history: HistoryRecorder
+  private readonly tempWriteWindows?: TempWriteWindowManager
   private readonly txStates = new Map<string, TransactionSessionState>()
 
-  constructor(connections: ConnectionManager, history: HistoryRecorder) {
+  constructor(
+    connections: ConnectionManager,
+    history: HistoryRecorder,
+    tempWriteWindows?: TempWriteWindowManager
+  ) {
     this.connections = connections
     this.history = history
+    this.tempWriteWindows = tempWriteWindows
+  }
+
+  private isWriteBlocked(connectionId: string, readOnly: boolean): boolean {
+    if (!readOnly) return false
+    if (this.tempWriteWindows?.isTemporarilyWritable(connectionId)) return false
+    return true
   }
 
   /** F041: Execute multiple statements separated by semicolons/DELIMITER and return each result set */
@@ -129,7 +142,7 @@ export class QueryExecutor {
     const config = this.connections.getConfig(connectionId)
     const boundSql = bindSqlParameters(req.sql, req.params)
     const effectiveReq: QueryRequest = { ...req, sql: boundSql }
-    if (config.readOnly && !isReadOnlySql(boundSql)) {
+    if (this.isWriteBlocked(connectionId, config.readOnly) && !isReadOnlySql(boundSql)) {
       const errMsg = 'Blocked: This connection is marked Read-Only. Mutating SQL is disabled.'
       this.history.recordHistory({
         connectionId,
@@ -208,7 +221,7 @@ export class QueryExecutor {
 
   async commitMutations(req: CommitMutationsRequest): Promise<CommitMutationsResult> {
     const config = this.connections.getConfig(req.connectionId)
-    if (config.readOnly) {
+    if (this.isWriteBlocked(req.connectionId, config.readOnly)) {
       throw new Error('Blocked: This connection is marked Read-Only. Inline edits cannot be committed.')
     }
     const start = Date.now()

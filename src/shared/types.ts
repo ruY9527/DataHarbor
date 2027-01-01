@@ -10,6 +10,15 @@ export type DbType =
   | 'oracle'
   | 'mariadb'
   | 'tidb'
+  | 'elasticsearch'
+  | 'neo4j'
+  | 'influxdb'
+  | 'cassandra'
+  | 'supabase'
+  | 'neon'
+  | 'turso'
+  | 'bigquery'
+  | 'snowflake'
 
 export type EnvTag = 'local' | 'dev' | 'staging' | 'prod'
 
@@ -317,6 +326,9 @@ export type TabType =
   | 'dashboard'
   | 'redis'
   | 'analytics'
+  | 'governance'
+  | 'notebook'
+  | 'cloud'
 
 export interface TabRecord {
   id: string
@@ -553,6 +565,10 @@ export interface AppSettings {
   lockTimeoutMinutes: number
   maskingRules: MaskingRule[]
   sqlWorkspaceDir?: string
+  presentationMode?: boolean
+  colorBlindFriendly?: boolean
+  mcpServerEnabled?: boolean
+  mcpServerPort?: number
 }
 
 export interface AutocompleteSchema {
@@ -1032,6 +1048,214 @@ export interface UpdateCheckResult {
   releaseNotes: string
 }
 
+/** F101-F200: Phase 7-8 Domain Types */
+export interface RedisNamespaceNode {
+  name: string
+  fullPrefix: string
+  keyCount: number
+  children: RedisNamespaceNode[]
+  keys: string[]
+}
+
+export interface TempWriteWindowState {
+  connectionId: string
+  unlockedUntil: number | null
+  remainingSeconds: number
+}
+
+export interface AuditChainVerifyResult {
+  valid: boolean
+  checkedCount: number
+  brokenIds: string[]
+}
+
+export interface QueryParamPreset {
+  id: string
+  name: string
+  params: Record<string, SqlValue>
+  updatedAt: number
+}
+
+export interface ExplainDiffResult {
+  leftSummary: string
+  rightSummary: string
+  differences: string[]
+}
+
+export interface DataQualityRule {
+  id: string
+  name: string
+  connectionId: string
+  database: string
+  table: string
+  column?: string
+  ruleType: 'not_null_rate' | 'unique' | 'min_value' | 'row_count_min' | 'custom_sql'
+  threshold: number
+  customSql?: string
+  enabled: boolean
+}
+
+export interface DataQualityReportItem {
+  ruleId: string
+  ruleName: string
+  passed: boolean
+  actualValue: number
+  threshold: number
+  detail: string
+}
+
+export interface PiiScanFinding {
+  table: string
+  column: string
+  dataType: string
+  category: 'phone' | 'email' | 'id_card' | 'bank_card' | 'secret' | 'address' | 'name'
+  level: 'L1' | 'L2' | 'L3' | 'L4'
+  confidence: number
+}
+
+export interface ColumnLineageEdge {
+  sourceTable: string
+  sourceColumn: string
+  targetObject: string
+  targetColumn: string
+  via: string
+}
+
+export interface BusinessMetricTerm {
+  id: string
+  name: string
+  domain: string
+  definition: string
+  sqlExpression: string
+  updatedAt: number
+}
+
+export interface ColdArchiveSuggestion {
+  table: string
+  dateColumn: string
+  estimatedOldRows: number
+  archiveSql: string
+}
+
+export interface SchemaLintFinding {
+  table: string
+  column?: string
+  severity: 'error' | 'warning' | 'info'
+  rule: string
+  message: string
+}
+
+export interface SqlSecurityFinding {
+  severity: 'critical' | 'warn' | 'info'
+  rule: string
+  message: string
+  line?: number
+}
+
+export interface GdprPlanResult {
+  identifier: string
+  matchedTables: string[]
+  statements: string[]
+}
+
+export interface DockerDbContainer {
+  id: string
+  name: string
+  image: string
+  dbType: DbType
+  hostPort: number
+  status: string
+}
+
+export interface K8sServiceTarget {
+  namespace: string
+  name: string
+  clusterIp: string
+  port: number
+  dbType: DbType
+}
+
+export interface OrmMigrationRecord {
+  tool: 'prisma' | 'drizzle' | 'flyway' | 'alembic' | 'unknown'
+  version: string
+  name: string
+  appliedAt: string
+  success: boolean
+}
+
+export interface EnvImportedConnection {
+  sourceFile: string
+  envKey: string
+  parsed: Partial<ConnectionInput>
+}
+
+export interface MockApiStatus {
+  running: boolean
+  port: number
+  url?: string
+  table?: string
+}
+
+export interface FederatedJoinRequest {
+  leftConnectionId: string
+  leftDatabase: string
+  leftSql: string
+  leftAlias: string
+  rightConnectionId: string
+  rightDatabase: string
+  rightSql: string
+  rightAlias: string
+  joinSql: string
+}
+
+export interface NotebookCell {
+  id: string
+  kind: 'markdown' | 'sql'
+  content: string
+  lastOutputSummary?: string
+}
+
+export interface SqlNotebook {
+  id: string
+  title: string
+  connectionId: string | null
+  database: string
+  cells: NotebookCell[]
+  updatedAt: number
+}
+
+export interface RunbookStep {
+  id: string
+  title: string
+  kind: 'check' | 'backup' | 'sql' | 'verify'
+  sql?: string
+}
+
+export interface SqlRunbook {
+  id: string
+  name: string
+  description: string
+  steps: RunbookStep[]
+  updatedAt: number
+}
+
+export interface AppPerfStats {
+  rssMb: number
+  heapUsedMb: number
+  activeDrivers: number
+  uptimeSeconds: number
+  platform: string
+  portableMode: boolean
+}
+
+export interface McpServerStatus {
+  running: boolean
+  port: number
+  url?: string
+  readOnlyEnforced: boolean
+  toolCount: number
+}
+
 export interface DataHarborApi {
   connections: {
     listGroups: () => Promise<ConnectionGroup[]>
@@ -1237,6 +1461,57 @@ export interface DataHarborApi {
   settings: {
     get: () => Promise<AppSettings>
     save: (partial: Partial<AppSettings>) => Promise<AppSettings>
+  }
+  v3: {
+    redisNamespaceTree: (connectionId: string, database: string, delimiter?: string) => Promise<RedisNamespaceNode[]>
+    tempWriteWindow: (connectionId: string, minutes: number) => Promise<TempWriteWindowState>
+    verifyAuditChain: () => Promise<AuditChainVerifyResult>
+    listParamPresets: () => Promise<QueryParamPreset[]>
+    saveParamPreset: (preset: Omit<QueryParamPreset, 'id' | 'updatedAt'> & { id?: string }) => Promise<QueryParamPreset>
+    generateVarAlignSql: (sourceId: string, targetId: string) => Promise<string>
+    diffExplain: (leftText: string, rightText: string) => Promise<ExplainDiffResult>
+    exportHtmlSnapshot: (title: string, columns: string[], rows: Record<string, SqlValue>[]) => Promise<string | null>
+  }
+  governance: {
+    listDqRules: () => Promise<DataQualityRule[]>
+    saveDqRule: (rule: Omit<DataQualityRule, 'id'> & { id?: string }) => Promise<DataQualityRule>
+    runDqChecks: (connectionId: string) => Promise<DataQualityReportItem[]>
+    scanPii: (connectionId: string, database: string, schema?: string) => Promise<PiiScanFinding[]>
+    runMaskingDump: (connectionId: string, database: string, filePath: string) => Promise<BackupResult>
+    columnLineage: (connectionId: string, database: string, schema?: string) => Promise<ColumnLineageEdge[]>
+    listGlossary: () => Promise<BusinessMetricTerm[]>
+    saveGlossary: (term: Omit<BusinessMetricTerm, 'id' | 'updatedAt'> & { id?: string }) => Promise<BusinessMetricTerm>
+    coldArchiveSuggestions: (connectionId: string, database: string) => Promise<ColdArchiveSuggestion[]>
+    sendApprovalWebhook: (webhookUrl: string, title: string, sql: string) => Promise<string>
+    lintSchemaDesign: (connectionId: string, database: string, schema?: string) => Promise<SchemaLintFinding[]>
+    auditSqlSecurity: (sql: string) => Promise<SqlSecurityFinding[]>
+    generateGdprPlan: (connectionId: string, database: string, identifierColumn: string, identifierValue: string) => Promise<GdprPlanResult>
+  }
+  cloud: {
+    discoverDocker: () => Promise<DockerDbContainer[]>
+    controlDocker: (containerId: string, action: 'start' | 'stop') => Promise<string>
+    listK8sServices: (namespace?: string) => Promise<K8sServiceTarget[]>
+    inspectOrmMigrations: (connectionId: string, database: string) => Promise<OrmMigrationRecord[]>
+    createShadowDb: (connectionId: string, database: string) => Promise<{ filePath: string; tablesCreated: number }>
+    mockApiStatus: () => Promise<MockApiStatus>
+    toggleMockApi: (enable: boolean, connectionId?: string, target?: TableRef, port?: number) => Promise<MockApiStatus>
+    scanEnvFolder: (dirPath?: string) => Promise<EnvImportedConnection[]>
+    dragQueryFile: (filePath: string) => Promise<ConnectionConfig>
+    runFederatedJoin: (req: FederatedJoinRequest) => Promise<QueryResult>
+  }
+  collab: {
+    listNotebooks: () => Promise<SqlNotebook[]>
+    saveNotebook: (nb: Omit<SqlNotebook, 'id' | 'updatedAt'> & { id?: string }) => Promise<SqlNotebook>
+    deleteNotebook: (id: string) => Promise<void>
+    listRunbooks: () => Promise<SqlRunbook[]>
+    saveRunbook: (rb: Omit<SqlRunbook, 'id' | 'updatedAt'> & { id?: string }) => Promise<SqlRunbook>
+  }
+  native: {
+    detachWindow: (tabTitle: string) => Promise<boolean>
+    appPerf: () => Promise<AppPerfStats>
+    mcpStatus: () => Promise<McpServerStatus>
+    toggleMcp: (enable: boolean, port?: number) => Promise<McpServerStatus>
+    onSystemLock: (callback: () => void) => () => void
   }
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => () => void
 }

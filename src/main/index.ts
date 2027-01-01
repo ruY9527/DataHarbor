@@ -1,6 +1,8 @@
-import { app, BrowserWindow, shell } from 'electron'
-import { join } from 'node:path'
+import { app, BrowserWindow, powerMonitor, shell } from 'electron'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
+import { IPC_CHANNELS } from '@shared/ipc-channels'
 import { LocalStore } from './storage/local-store'
 import { electronVault } from './storage/vault'
 import { MetadataCache } from './core/metadata-cache'
@@ -16,6 +18,10 @@ import { MetadataToolsService } from './core/metadata-tools'
 import { OpsService } from './core/ops-service'
 import { DataPipelineService } from './core/data-pipeline'
 import { EcosystemService } from './core/ecosystem-service'
+import { GovernanceService } from './core/governance-service'
+import { CloudNativeService } from './core/cloud-native-service'
+import { DataHarborMcpServer } from './core/mcp-server'
+import { TempWriteWindowManager } from './core/v3-enhancements'
 import { registerIpcHandlers } from './ipc'
 
 let mainWindow: BrowserWindow | null = null
@@ -23,6 +29,8 @@ let store: LocalStore | null = null
 let connections: ConnectionManager | null = null
 let httpServer: StandaloneHttpServer | null = null
 let pipeline: DataPipelineService | null = null
+let mcpServer: DataHarborMcpServer | null = null
+let cloudNative: CloudNativeService | null = null
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -87,12 +95,25 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  const dbPath = join(app.getPath('userData'), 'dataharbor.db')
+  // F169: Register dataharbor:// deep-link protocol
+  try {
+    app.setAsDefaultProtocolClient('dataharbor')
+  } catch {
+    // non-fatal
+  }
+
+  // F198: Portable mode detection
+  const portableDir = join(dirname(app.getPath('exe')), 'portable')
+  const portableMode = existsSync(portableDir)
+  const dataDir = portableMode ? portableDir : app.getPath('userData')
+  const dbPath = join(dataDir, 'dataharbor.db')
+
   store = new LocalStore(dbPath, electronVault)
   const cache = new MetadataCache()
   const tunnels = new TunnelManager()
   connections = new ConnectionManager(store, cache, tunnels)
-  const executor = new QueryExecutor(connections, store)
+  const tempWriteWindows = new TempWriteWindowManager()
+  const executor = new QueryExecutor(connections, store, tempWriteWindows)
   const exporter = new ExportEngine(connections)
   const schemaDiff = new SchemaDiffService(connections)
   const erBuilder = new ErGraphBuilder(connections)
@@ -101,7 +122,10 @@ app.whenReady().then(() => {
   const metaTools = new MetadataToolsService(connections, store)
   const ops = new OpsService(connections, store)
   pipeline = new DataPipelineService(connections, schemaDiff, store)
-  const ecosystem = new EcosystemService(app.getPath('userData'), store)
+  const ecosystem = new EcosystemService(dataDir, store)
+  const governance = new GovernanceService(connections, store)
+  cloudNative = new CloudNativeService(connections, store)
+  mcpServer = new DataHarborMcpServer(connections, executor, store)
 
   registerIpcHandlers({
     store,
@@ -117,14 +141,31 @@ app.whenReady().then(() => {
     ops,
     pipeline,
     ecosystem,
+    governance,
+    cloudNative,
+    mcpServer,
+    tempWriteWindows,
+    portableMode,
     getWindow: () => mainWindow
   })
+
+  // F118: Lock DataHarbor when OS screen locks or suspends
+  const notifySystemLock = (): void => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(IPC_CHANNELS.NATIVE_SYSTEM_LOCK_EVENT)
+    }
+  }
+  powerMonitor.on('lock-screen', notifySystemLock)
+  powerMonitor.on('suspend', notifySystemLock)
 
   connections.startHeartbeat(60000)
   pipeline.startScheduler()
   const settings = store.getSettings()
   if (settings.httpServerEnabled) {
     void httpServer.start(settings.httpServerPort).catch(() => undefined)
+  }
+  if (settings.mcpServerEnabled) {
+    void mcpServer.start(settings.mcpServerPort || 17910).catch(() => undefined)
   }
 
   mainWindow = createWindow()
@@ -144,6 +185,8 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   pipeline?.stopScheduler()
+  void mcpServer?.stop()
+  void cloudNative?.toggleMockApi(false)
   void httpServer?.stop()
   void connections?.disconnectAll()
   store?.close()

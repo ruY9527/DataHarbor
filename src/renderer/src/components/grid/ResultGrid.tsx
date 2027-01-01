@@ -28,7 +28,7 @@ import {
 import type { CellMutation, SqlValue, TabRecord } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
 import { cn, formatCsvFromRows } from '../../lib/utils'
-import { maskCellValue } from '../../lib/data-helpers'
+import { maskCellValue, formatRowsForClipboard } from '../../lib/data-helpers'
 
 interface Props {
   tab: TabRecord
@@ -319,8 +319,15 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
 
   if (runtime?.error) {
     return (
-      <div className="flex-1 p-4 text-xs text-rose-400 font-mono bg-rose-500/8 overflow-auto">
-        {runtime.error}
+      <div className="flex-1 p-4 text-xs text-rose-400 font-mono bg-rose-500/8 overflow-auto space-y-3">
+        <div>{runtime.error}</div>
+        {/* F141: Direct AI Diagnose & Fix button on error banner */}
+        <button
+          onClick={() => setModal('ai')}
+          className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-sans text-xs font-medium cursor-pointer"
+        >
+          AI Diagnose &amp; Fix Error (F141)
+        </button>
       </div>
     )
   }
@@ -367,9 +374,79 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
 
   return (
     <div className="flex-1 flex flex-col min-h-0 dh-editor">
+      {/* F122: Multi-Result Set Sub-Tabs */}
+      {runtime?.multiResults && runtime.multiResults.length > 1 && (
+        <div className="h-7 shrink-0 flex items-center gap-1 px-2 border-b dh-border dh-sidebar overflow-x-auto text-[11px]">
+          {runtime.multiResults.map((r, idx) => (
+            <button
+              key={r.queryId}
+              onClick={() =>
+                updateTabRuntime(tab.id, { result: r, activeResultIndex: idx })
+              }
+              className={cn(
+                'px-2 py-0.5 rounded cursor-pointer',
+                (runtime.activeResultIndex ?? 0) === idx
+                  ? 'bg-blue-600 text-white font-medium'
+                  : 'dh-muted hover:bg-slate-500/12'
+              )}
+            >
+              Result {idx + 1} ({r.rowCount})
+            </button>
+          ))}
+        </div>
+      )}
       {/* Grid toolbar */}
       <div className="h-9 shrink-0 flex items-center justify-between gap-2 px-3 border-b dh-border dh-surface text-[11px]">
         <div className="flex items-center gap-1.5 min-w-0">
+          {!isTableTab && (
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => {
+                  const md = formatRowsForClipboard(
+                    result.columns.map((c) => c.name),
+                    result.rows,
+                    'markdown'
+                  )
+                  void navigator.clipboard.writeText(md)
+                  pushToast({ level: 'success', text: 'Copied results as Markdown table.' })
+                }}
+                className="h-6 px-2 rounded border dh-border dh-muted hover:text-current cursor-pointer"
+                title="Copy as Markdown (F125)"
+              >
+                Copy MD
+              </button>
+              <button
+                onClick={() => {
+                  const sqlOut = formatRowsForClipboard(
+                    result.columns.map((c) => c.name),
+                    result.rows,
+                    'insert_sql',
+                    tab.tableName || 'exported_table'
+                  )
+                  void navigator.clipboard.writeText(sqlOut)
+                  pushToast({ level: 'success', text: 'Copied results as INSERT SQL.' })
+                }}
+                className="h-6 px-2 rounded border dh-border dh-muted hover:text-current cursor-pointer"
+                title="Copy as INSERT SQL (F125)"
+              >
+                Copy SQL
+              </button>
+              <button
+                onClick={async () => {
+                  const p = await window.api.v3.exportHtmlSnapshot(
+                    tab.title,
+                    result.columns.map((c) => c.name),
+                    result.rows
+                  )
+                  if (p) pushToast({ level: 'success', text: `Saved HTML snapshot to ${p}` })
+                }}
+                className="h-6 px-2 rounded border dh-border dh-muted hover:text-current cursor-pointer"
+                title="Save Read-Only HTML Snapshot (F182)"
+              >
+                HTML
+              </button>
+            </div>
+          )}
           {isTableTab && (
             <>
               <input

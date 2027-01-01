@@ -7,6 +7,7 @@ import type {
   AuditLogEntry,
   BackupRequest,
   BenchmarkRequest,
+  BusinessMetricTerm,
   CellMutation,
   CodeGenLanguage,
   CommitMutationsRequest,
@@ -14,19 +15,24 @@ import type {
   ConnectionStatusInfo,
   DashboardConfig,
   DataHarborApi,
+  DataQualityRule,
   DataSyncRequest,
   DbType,
   ExportFormat,
   ExportRequest,
   FavoriteObject,
+  FederatedJoinRequest,
   ImportRequest,
   MockDataRequest,
   PageRequest,
+  QueryParamPreset,
   QueryRequest,
   SavedSnippet,
   ScheduledJob,
   SchemaDiffRequest,
   ScriptRunRequest,
+  SqlNotebook,
+  SqlRunbook,
   SqlValue,
   TabRecord,
   TableDesignerChange,
@@ -237,6 +243,85 @@ const api: DataHarborApi = {
   settings: {
     get: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET),
     save: (partial: Partial<AppSettings>) => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_SAVE, partial)
+  },
+  v3: {
+    redisNamespaceTree: (connectionId: string, database: string, delimiter?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V3_REDIS_TREE, connectionId, database, delimiter),
+    tempWriteWindow: (connectionId: string, minutes: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V3_TEMP_WRITE_WINDOW, connectionId, minutes),
+    verifyAuditChain: () => ipcRenderer.invoke(IPC_CHANNELS.V3_VERIFY_AUDIT_CHAIN),
+    listParamPresets: () => ipcRenderer.invoke(IPC_CHANNELS.V3_PARAM_PRESETS_LIST),
+    saveParamPreset: (preset: Omit<QueryParamPreset, 'id' | 'updatedAt'> & { id?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V3_PARAM_PRESETS_SAVE, preset),
+    generateVarAlignSql: (sourceId: string, targetId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V3_SERVER_VARS_ALIGN_SQL, sourceId, targetId),
+    diffExplain: (leftText: string, rightText: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V3_EXPLAIN_DIFF, leftText, rightText),
+    exportHtmlSnapshot: (title: string, columns: string[], rows: Record<string, SqlValue>[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.V3_HTML_SNAPSHOT, title, columns, rows)
+  },
+  governance: {
+    listDqRules: () => ipcRenderer.invoke(IPC_CHANNELS.GOV_DQ_LIST),
+    saveDqRule: (rule: Omit<DataQualityRule, 'id'> & { id?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GOV_DQ_SAVE, rule),
+    runDqChecks: (connectionId: string) => ipcRenderer.invoke(IPC_CHANNELS.GOV_DQ_RUN, connectionId),
+    scanPii: (connectionId: string, database: string, schema?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GOV_PII_SCAN, connectionId, database, schema),
+    runMaskingDump: (connectionId: string, database: string, filePath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GOV_MASKING_DUMP, connectionId, database, filePath),
+    columnLineage: (connectionId: string, database: string, schema?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GOV_LINEAGE, connectionId, database, schema),
+    listGlossary: () => ipcRenderer.invoke(IPC_CHANNELS.GOV_GLOSSARY_LIST),
+    saveGlossary: (term: Omit<BusinessMetricTerm, 'id' | 'updatedAt'> & { id?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GOV_GLOSSARY_SAVE, term),
+    coldArchiveSuggestions: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GOV_COLD_ARCHIVE, connectionId, database),
+    sendApprovalWebhook: (webhookUrl: string, title: string, sql: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GOV_SEND_APPROVAL, webhookUrl, title, sql),
+    lintSchemaDesign: (connectionId: string, database: string, schema?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GOV_SCHEMA_LINT, connectionId, database, schema),
+    auditSqlSecurity: (sql: string) => ipcRenderer.invoke(IPC_CHANNELS.GOV_SQL_SECURITY_AUDIT, sql),
+    generateGdprPlan: (connectionId: string, database: string, identifierColumn: string, identifierValue: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.GOV_GDPR_PLAN, connectionId, database, identifierColumn, identifierValue)
+  },
+  cloud: {
+    discoverDocker: () => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_DOCKER_DISCOVER),
+    controlDocker: (containerId: string, action: 'start' | 'stop') =>
+      ipcRenderer.invoke(IPC_CHANNELS.CLOUD_DOCKER_CONTROL, containerId, action),
+    listK8sServices: (namespace?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.CLOUD_K8S_SERVICES, namespace),
+    inspectOrmMigrations: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.CLOUD_ORM_MIGRATIONS, connectionId, database),
+    createShadowDb: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.CLOUD_SHADOW_DB, connectionId, database),
+    mockApiStatus: () => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_MOCK_API_STATUS),
+    toggleMockApi: (enable: boolean, connectionId?: string, target?: TableRef, port?: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.CLOUD_MOCK_API_TOGGLE, enable, connectionId, target, port),
+    scanEnvFolder: (dirPath?: string) => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_SCAN_ENV, dirPath),
+    dragQueryFile: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.CLOUD_DRAG_QUERY_FILE, filePath),
+    runFederatedJoin: (req: FederatedJoinRequest) =>
+      ipcRenderer.invoke(IPC_CHANNELS.CLOUD_FEDERATED_JOIN, req)
+  },
+  collab: {
+    listNotebooks: () => ipcRenderer.invoke(IPC_CHANNELS.COLLAB_NOTEBOOK_LIST),
+    saveNotebook: (nb: Omit<SqlNotebook, 'id' | 'updatedAt'> & { id?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.COLLAB_NOTEBOOK_SAVE, nb),
+    deleteNotebook: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.COLLAB_NOTEBOOK_DELETE, id),
+    listRunbooks: () => ipcRenderer.invoke(IPC_CHANNELS.COLLAB_RUNBOOK_LIST),
+    saveRunbook: (rb: Omit<SqlRunbook, 'id' | 'updatedAt'> & { id?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.COLLAB_RUNBOOK_SAVE, rb)
+  },
+  native: {
+    detachWindow: (tabTitle: string) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_DETACH_WINDOW, tabTitle),
+    appPerf: () => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_APP_PERF),
+    mcpStatus: () => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_MCP_STATUS),
+    toggleMcp: (enable: boolean, port?: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.NATIVE_MCP_TOGGLE, enable, port),
+    onSystemLock: (callback: () => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on(IPC_CHANNELS.NATIVE_SYSTEM_LOCK_EVENT, listener)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.NATIVE_SYSTEM_LOCK_EVENT, listener)
+    }
   },
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: ConnectionStatusInfo): void => {

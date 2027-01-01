@@ -25,7 +25,16 @@ const DEFAULT_PORTS: Record<DbType, number> = {
   clickhouse: 8123,
   mongodb: 27017,
   mssql: 1433,
-  oracle: 1521
+  oracle: 1521,
+  elasticsearch: 9200,
+  neo4j: 7687,
+  influxdb: 8086,
+  cassandra: 9042,
+  supabase: 5432,
+  neon: 5432,
+  turso: 0,
+  bigquery: 443,
+  snowflake: 443
 }
 
 /** F011: Parse standard database URIs & JDBC URLs into ConnectionInput */

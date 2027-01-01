@@ -107,6 +107,12 @@ export class StandaloneHttpServer {
       return
     }
     try {
+      // F145: Built-in Intranet Web Workbench Lite UI
+      if (req.method === 'GET' && url.pathname === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+        res.end(`<!doctype html><html><head><meta charset="utf-8"><title>DataHarbor Web Workbench</title><style>body{font-family:system-ui;background:#0f172a;color:#e2e8f0;max-width:960px;margin:24px auto;padding:0 16px;}input,select,textarea,button{background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:6px;padding:6px 10px;}button{background:#2563eb;border:none;cursor:pointer;}pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;max-height:420px;}</style></head><body><h2>DataHarbor Intranet Web Workbench</h2><div style="display:flex;gap:8px;margin-bottom:10px;"><input id="tok" type="password" placeholder="Bearer Token (if enabled)" /><button onclick="loadConns()">Load Connections</button><select id="conn"></select></div><textarea id="sql" rows="4" style="width:100%;font-family:monospace;">SELECT 1 AS ok;</textarea><div style="margin:8px 0;"><button onclick="runSql()">Run SQL</button></div><pre id="out">Ready.</pre><script>async function loadConns(){const r=await fetch('/api/connections',{headers:hdr()});const d=await r.json();const s=document.getElementById('conn');s.innerHTML=(Array.isArray(d)?d:[]).map(c=>'<option value="'+c.id+'">'+c.name+' ('+c.dbType+')</option>').join('');}function hdr(){const t=document.getElementById('tok').value;return t?{'Content-Type':'application/json','Authorization':'Bearer '+t}:{'Content-Type':'application/json'};}async function runSql(){const r=await fetch('/api/query',{method:'POST',headers:hdr(),body:JSON.stringify({connectionId:document.getElementById('conn').value,sql:document.getElementById('sql').value})});document.getElementById('out').textContent=JSON.stringify(await r.json(),null,2);}</script></body></html>`)
+        return
+      }
       if (req.method === 'GET' && url.pathname === '/api/health') {
         this.sendJson(res, 200, { ok: true, service: 'dataharbor-core', port: this.port })
         return

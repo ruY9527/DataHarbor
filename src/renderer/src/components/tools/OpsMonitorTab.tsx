@@ -42,6 +42,8 @@ export const OpsMonitorTab: React.FC = () => {
   const [bloatList, setBloatList] = useState<TableBloatInfo[]>([])
   const [vars, setVars] = useState<ServerVariableItem[]>([])
   const [varSearch, setVarSearch] = useState('')
+  const [diffTargetConnId, setDiffTargetConnId] = useState('')
+  const [alignSql, setAlignSql] = useState('')
   const [users, setUsers] = useState<DbUserPrivilege[]>([])
   const [replication, setReplication] = useState<ReplicationStatus | null>(null)
 
@@ -309,12 +311,40 @@ export const OpsMonitorTab: React.FC = () => {
 
           {section === 'vars' && (
             <div className="space-y-2">
-              <input
-                value={varSearch}
-                onChange={(e) => setVarSearch(e.target.value)}
-                placeholder="Filter server variables..."
-                className="w-72 px-2.5 py-1.5 rounded border dh-border dh-surface text-xs"
-              />
+              <div className="flex items-center gap-2 flex-wrap">
+                <input
+                  value={varSearch}
+                  onChange={(e) => setVarSearch(e.target.value)}
+                  placeholder="Filter server variables..."
+                  className="w-60 px-2.5 py-1.5 rounded border dh-border dh-surface text-xs"
+                />
+                <select
+                  value={diffTargetConnId}
+                  onChange={(e) => setDiffTargetConnId(e.target.value)}
+                  className="px-2 py-1.5 rounded border dh-border dh-surface text-xs"
+                >
+                  <option value="">Compare against instance...</option>
+                  {connections
+                    .filter((c) => c.id !== activeConnectionId)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                </select>
+                <button
+                  disabled={!diffTargetConnId}
+                  onClick={async () => {
+                    const sql = await window.api.v3.generateVarAlignSql(activeConnectionId, diffTargetConnId)
+                    setAlignSql(sql)
+                    pushToast({ level: 'success', text: 'Generated variable alignment SQL (F140).' })
+                  }}
+                  className="px-2.5 py-1.5 rounded bg-blue-600 text-white cursor-pointer disabled:opacity-40"
+                >
+                  Generate Align SQL (F140)
+                </button>
+              </div>
+              {alignSql && (
+                <pre className="p-2.5 rounded bg-black/25 font-mono text-[11px] max-h-40 overflow-auto">{alignSql}</pre>
+              )}
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b dh-border dh-muted">

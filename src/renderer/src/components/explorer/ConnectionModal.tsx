@@ -164,6 +164,105 @@ const ENGINE_CATALOG: EngineCatalogItem[] = [
     defaultPort: 4000,
     defaultUser: 'root',
     available: true
+  },
+  {
+    id: 'elasticsearch',
+    dbType: 'elasticsearch',
+    name: 'Elasticsearch',
+    subtitle: 'Search & DSL · 9200',
+    category: 'NoSQL',
+    accent: '#14b8a6',
+    defaultPort: 9200,
+    defaultUser: 'elastic',
+    available: true
+  },
+  {
+    id: 'supabase',
+    dbType: 'supabase',
+    name: 'Supabase',
+    subtitle: 'Serverless PG · 5432',
+    category: 'Relational',
+    accent: '#10b981',
+    defaultPort: 5432,
+    defaultUser: 'postgres',
+    available: true
+  },
+  {
+    id: 'neon',
+    dbType: 'neon',
+    name: 'Neon',
+    subtitle: 'Serverless Branch PG · 5432',
+    category: 'Relational',
+    accent: '#22c55e',
+    defaultPort: 5432,
+    defaultUser: 'neondb_owner',
+    available: true
+  },
+  {
+    id: 'turso',
+    dbType: 'turso',
+    name: 'Turso / LibSQL',
+    subtitle: 'Edge SQLite',
+    category: 'Embedded',
+    accent: '#06b6d4',
+    defaultPort: 0,
+    defaultUser: '',
+    available: true
+  },
+  {
+    id: 'neo4j',
+    dbType: 'neo4j',
+    name: 'Neo4j',
+    subtitle: 'Graph Cypher · 7687',
+    category: 'NoSQL',
+    accent: '#3b82f6',
+    defaultPort: 7687,
+    defaultUser: 'neo4j',
+    available: true
+  },
+  {
+    id: 'influxdb',
+    dbType: 'influxdb',
+    name: 'InfluxDB',
+    subtitle: 'Time Series · 8086',
+    category: 'Analytical',
+    accent: '#8b5cf6',
+    defaultPort: 8086,
+    defaultUser: 'admin',
+    available: true
+  },
+  {
+    id: 'cassandra',
+    dbType: 'cassandra',
+    name: 'Cassandra',
+    subtitle: 'Wide-Column CQL · 9042',
+    category: 'NoSQL',
+    accent: '#6366f1',
+    defaultPort: 9042,
+    defaultUser: 'cassandra',
+    available: true
+  },
+  {
+    id: 'bigquery',
+    dbType: 'bigquery',
+    name: 'BigQuery',
+    subtitle: 'Cloud Data Warehouse',
+    category: 'Analytical',
+    accent: '#2563eb',
+    defaultPort: 443,
+    defaultUser: '',
+    available: true
+  },
+  {
+    id: 'snowflake',
+    dbType: 'snowflake',
+    name: 'Snowflake',
+    subtitle: 'Cloud Data Warehouse',
+    category: 'Analytical',
+    accent: '#38bdf8',
+    defaultPort: 443,
+    defaultUser: '',
+    available: true
   }
 ]
 

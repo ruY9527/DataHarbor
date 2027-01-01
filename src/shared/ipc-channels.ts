@@ -140,7 +140,58 @@ export const IPC_CHANNELS = {
   DIAG_EXPORT_BUNDLE: 'diag:exportBundle',
   APP_CHECK_UPDATE: 'app:checkUpdate',
   SETTINGS_GET: 'settings:get',
-  SETTINGS_SAVE: 'settings:save'
+  SETTINGS_SAVE: 'settings:save',
+
+  // v3 Phase 7-8 (F101-F200)
+  V3_REDIS_TREE: 'v3:redisTree',
+  V3_TEMP_WRITE_WINDOW: 'v3:tempWriteWindow',
+  V3_VERIFY_AUDIT_CHAIN: 'v3:verifyAuditChain',
+  V3_PARAM_PRESETS_LIST: 'v3:paramPresetsList',
+  V3_PARAM_PRESETS_SAVE: 'v3:paramPresetsSave',
+  V3_SERVER_VARS_ALIGN_SQL: 'v3:serverVarsAlignSql',
+  V3_EXPLAIN_DIFF: 'v3:explainDiff',
+  V3_HTML_SNAPSHOT: 'v3:htmlSnapshot',
+
+  // Governance (F151-F160)
+  GOV_DQ_LIST: 'gov:dqList',
+  GOV_DQ_SAVE: 'gov:dqSave',
+  GOV_DQ_RUN: 'gov:dqRun',
+  GOV_PII_SCAN: 'gov:piiScan',
+  GOV_MASKING_DUMP: 'gov:maskingDump',
+  GOV_LINEAGE: 'gov:lineage',
+  GOV_GLOSSARY_LIST: 'gov:glossaryList',
+  GOV_GLOSSARY_SAVE: 'gov:glossarySave',
+  GOV_COLD_ARCHIVE: 'gov:coldArchive',
+  GOV_SEND_APPROVAL: 'gov:sendApproval',
+  GOV_SCHEMA_LINT: 'gov:schemaLint',
+  GOV_SQL_SECURITY_AUDIT: 'gov:sqlSecurityAudit',
+  GOV_GDPR_PLAN: 'gov:gdprPlan',
+
+  // Cloud Native, Local Files & Federated (F161-F180, F186)
+  CLOUD_DOCKER_DISCOVER: 'cloud:dockerDiscover',
+  CLOUD_DOCKER_CONTROL: 'cloud:dockerControl',
+  CLOUD_K8S_SERVICES: 'cloud:k8sServices',
+  CLOUD_ORM_MIGRATIONS: 'cloud:ormMigrations',
+  CLOUD_SHADOW_DB: 'cloud:shadowDb',
+  CLOUD_MOCK_API_TOGGLE: 'cloud:mockApiToggle',
+  CLOUD_MOCK_API_STATUS: 'cloud:mockApiStatus',
+  CLOUD_SCAN_ENV: 'cloud:scanEnv',
+  CLOUD_DRAG_QUERY_FILE: 'cloud:dragQueryFile',
+  CLOUD_FEDERATED_JOIN: 'cloud:federatedJoin',
+
+  // Collaboration: Notebooks, Runbooks, Policy (F181-F190)
+  COLLAB_NOTEBOOK_LIST: 'collab:notebookList',
+  COLLAB_NOTEBOOK_SAVE: 'collab:notebookSave',
+  COLLAB_NOTEBOOK_DELETE: 'collab:notebookDelete',
+  COLLAB_RUNBOOK_LIST: 'collab:runbookList',
+  COLLAB_RUNBOOK_SAVE: 'collab:runbookSave',
+
+  // Desktop Native, Self-Perf & MCP Server (F191-F200)
+  NATIVE_DETACH_WINDOW: 'native:detachWindow',
+  NATIVE_APP_PERF: 'native:appPerf',
+  NATIVE_MCP_STATUS: 'native:mcpStatus',
+  NATIVE_MCP_TOGGLE: 'native:mcpToggle',
+  NATIVE_SYSTEM_LOCK_EVENT: 'native:systemLockEvent'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]

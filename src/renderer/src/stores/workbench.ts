@@ -67,6 +67,8 @@ export interface LogMessage {
 
 export interface TabRuntime {
   result: QueryResult | null
+  multiResults?: QueryResult[]
+  activeResultIndex?: number
   loading: boolean
   activeQueryId: string | null
   error: string | null
@@ -158,6 +160,9 @@ interface WorkbenchState {
   openDiffTab: () => void
   openOpsTab: () => void
   openAnalyticsTab: () => void
+  openGovernanceTab: () => void
+  openNotebookTab: () => void
+  openCloudTab: () => void
   restoreWorkspace: (ws: WorkspaceSnapshot) => void
   closeTab: (id: string) => void
   setActiveTab: (id: string) => void
@@ -655,6 +660,81 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     get().persistTabs()
   },
 
+  openGovernanceTab: () => {
+    const existing = get().tabs.find((t) => t.tabType === 'governance')
+    if (existing) {
+      set({ activeTabId: existing.id })
+      return
+    }
+    const tab: TabRecord = {
+      id: genId('gov'),
+      connectionId: get().activeConnectionId,
+      databaseName: get().activeDatabase,
+      title: 'Governance',
+      tabType: 'governance',
+      sqlContent: '',
+      cursorPos: 0,
+      sortOrder: get().tabs.length,
+      updatedAt: Date.now()
+    }
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      tabRuntime: { ...s.tabRuntime, [tab.id]: { ...DEFAULT_RUNTIME } }
+    }))
+    get().persistTabs()
+  },
+
+  openNotebookTab: () => {
+    const existing = get().tabs.find((t) => t.tabType === 'notebook')
+    if (existing) {
+      set({ activeTabId: existing.id })
+      return
+    }
+    const tab: TabRecord = {
+      id: genId('nb'),
+      connectionId: get().activeConnectionId,
+      databaseName: get().activeDatabase,
+      title: 'SQL Notebook',
+      tabType: 'notebook',
+      sqlContent: '',
+      cursorPos: 0,
+      sortOrder: get().tabs.length,
+      updatedAt: Date.now()
+    }
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      tabRuntime: { ...s.tabRuntime, [tab.id]: { ...DEFAULT_RUNTIME } }
+    }))
+    get().persistTabs()
+  },
+
+  openCloudTab: () => {
+    const existing = get().tabs.find((t) => t.tabType === 'cloud')
+    if (existing) {
+      set({ activeTabId: existing.id })
+      return
+    }
+    const tab: TabRecord = {
+      id: genId('cld'),
+      connectionId: get().activeConnectionId,
+      databaseName: get().activeDatabase,
+      title: 'Cloud & MCP',
+      tabType: 'cloud',
+      sqlContent: '',
+      cursorPos: 0,
+      sortOrder: get().tabs.length,
+      updatedAt: Date.now()
+    }
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      tabRuntime: { ...s.tabRuntime, [tab.id]: { ...DEFAULT_RUNTIME } }
+    }))
+    get().persistTabs()
+  },
+
   restoreWorkspace: (ws) => {
     const rt: Record<string, TabRuntime> = {}
     for (const t of ws.tabs) {
@@ -732,26 +812,50 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     const sql = (sqlOverride ?? tab.sqlContent).trim()
     if (!sql) return
 
-    // F016: Dangerous SQL & Production Write Guard
+    // F111: Dangerous SQL & Production Table-Name Strong Confirmation Guard
     try {
       const check = await window.api.security.checkDangerousSql(connId, sql)
       if (check.isDangerous) {
-        const confirmed = window.confirm(
-          `[DataHarbor Safety Guard — ${check.riskLevel.toUpperCase()}]\n\n` +
-            check.reasons.map((r) => `• ${r}`).join('\n') +
-            `\n\nProceed with executing this SQL?`
-        )
-        if (!confirmed) {
-          get().addMessage({
-            level: 'warn',
-            text: `Cancelled dangerous SQL: ${check.reasons.join('; ')}`,
-            sql
-          })
-          return
+        if (check.requiresTableConfirmation && check.affectedTables.length > 0) {
+          const expectedTable = check.affectedTables[0]
+          const typed = window.prompt(
+            `[DataHarbor Safety Guard — ${check.riskLevel.toUpperCase()}]\n\n` +
+              check.reasons.map((r) => `• ${r}`).join('\n') +
+              `\n\nType "${expectedTable}" to confirm execution:`
+          )
+          if (typed !== expectedTable) {
+            get().addMessage({ level: 'warn', text: `Blocked dangerous SQL (table confirmation cancelled).`, sql })
+            return
+          }
+        } else {
+          const confirmed = window.confirm(
+            `[DataHarbor Safety Guard — ${check.riskLevel.toUpperCase()}]\n\n` +
+              check.reasons.map((r) => `• ${r}`).join('\n') +
+              `\n\nProceed with executing this SQL?`
+          )
+          if (!confirmed) {
+            get().addMessage({ level: 'warn', text: `Cancelled dangerous SQL: ${check.reasons.join('; ')}`, sql })
+            return
+          }
         }
       }
     } catch {
       // non-fatal
+    }
+
+    // F128: Extract :param / {{var}} placeholders and prompt user for values
+    const stripped = sql.replace(/'(?:''|[^'])*'/g, "''").replace(/--.*$/gm, '')
+    const paramNames = Array.from(
+      new Set([
+        ...Array.from(stripped.matchAll(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g)).map((m) => m[1]),
+        ...Array.from(stripped.matchAll(/(?<!:):([a-zA-Z_][a-zA-Z0-9_]*)/g)).map((m) => m[1])
+      ])
+    )
+    const params: Record<string, string | number | boolean | null> = {}
+    for (const pName of paramNames) {
+      const entered = window.prompt(`Parameter value for "${pName}" (leave empty for NULL):`, '')
+      if (entered === null) return
+      params[pName] = entered === '' ? null : /^-?\d+(\.\d+)?$/.test(entered) ? Number(entered) : entered
     }
 
     const queryId = genId('qry')
@@ -762,13 +866,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         sql,
         database: tab.databaseName || get().activeDatabase || undefined,
         schema: tab.schemaName || get().activeSchema || undefined,
-        limit: get().settings.defaultLimit
+        limit: get().settings.defaultLimit,
+        params: paramNames.length > 0 ? params : undefined
       })
       const result = multi.results[multi.results.length - 1]
       get().updateTabRuntime(tabId, {
         loading: false,
         activeQueryId: null,
         result,
+        multiResults: multi.results,
+        activeResultIndex: multi.results.length - 1,
         error: null
       })
       get().addMessage({

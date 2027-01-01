@@ -349,19 +349,49 @@ export const FeatureHubModal: React.FC = () => {
                 </div>
               </div>
 
-              {/* F019 Audit Logs */}
+              {/* F019 & F119 Audit Logs + F113 Temp Write Window */}
               <div className="p-3 rounded-lg border dh-border space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold">F019: Local Audit Trail ({auditLogs.length})</span>
-                  <button
-                    onClick={async () => {
-                      const p = await window.api.security.exportAuditLogs()
-                      if (p) pushToast({ level: 'success', text: `Audit CSV saved to ${p}` })
-                    }}
-                    className="px-2.5 py-1 rounded border dh-border cursor-pointer"
-                  >
-                    Export CSV
-                  </button>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-semibold">F019/F119: Local Audit Trail ({auditLogs.length})</span>
+                  <div className="flex items-center gap-1.5">
+                    {activeConn?.readOnly && (
+                      <button
+                        onClick={async () => {
+                          const st = await window.api.v3.tempWriteWindow(activeConn.id, 5)
+                          pushToast({
+                            level: 'warn',
+                            text: `Temporary write window unlocked for 5 min (${st.remainingSeconds}s remaining).`
+                          })
+                        }}
+                        className="px-2.5 py-1 rounded bg-amber-600 text-white cursor-pointer"
+                      >
+                        5m Temp Write Unlock (F113)
+                      </button>
+                    )}
+                    <button
+                      onClick={async () => {
+                        const res = await window.api.v3.verifyAuditChain()
+                        pushToast({
+                          level: res.valid ? 'success' : 'error',
+                          text: res.valid
+                            ? `Audit hash chain intact (${res.checkedCount} entries verified).`
+                            : `Tampering detected in ${res.brokenIds.length} entries!`
+                        })
+                      }}
+                      className="px-2.5 py-1 rounded border dh-border cursor-pointer"
+                    >
+                      Verify Hash Chain (F119)
+                    </button>
+                    <button
+                      onClick={async () => {
+                        const p = await window.api.security.exportAuditLogs()
+                        if (p) pushToast({ level: 'success', text: `Audit CSV saved to ${p}` })
+                      }}
+                      className="px-2.5 py-1 rounded border dh-border cursor-pointer"
+                    >
+                      Export CSV
+                    </button>
+                  </div>
                 </div>
                 <div className="max-h-40 overflow-auto space-y-1">
                   {auditLogs.map((l) => (

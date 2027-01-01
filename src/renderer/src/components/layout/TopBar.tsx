@@ -16,7 +16,10 @@ import {
   Table2,
   Activity,
   BarChart3,
-  Boxes
+  Boxes,
+  ShieldCheck,
+  BookOpen,
+  Cloud
 } from 'lucide-react'
 import { useWorkbenchStore } from '../../stores/workbench'
 import { t } from '../../lib/i18n'
@@ -63,6 +66,9 @@ export const TopBar: React.FC = () => {
     openErTab,
     openOpsTab,
     openAnalyticsTab,
+    openGovernanceTab,
+    openNotebookTab,
+    openCloudTab,
     openDesignerTab,
     openExportModal,
     setModal,
@@ -173,6 +179,24 @@ export const TopBar: React.FC = () => {
           label={t(settings.locale, 'analytics')}
           title="Charts, Dashboards, Profiling & Docs (F061-F070)"
           onClick={() => openAnalyticsTab()}
+        />
+        <RibbonBtn
+          icon={<ShieldCheck className="w-[18px] h-[18px] text-amber-400" />}
+          label="Governance"
+          title="Data Quality, PII Scan, Masking Dump, Schema Bot & GDPR (F151-F160)"
+          onClick={() => openGovernanceTab()}
+        />
+        <RibbonBtn
+          icon={<BookOpen className="w-[18px] h-[18px] text-emerald-400" />}
+          label="Notebook"
+          title="Interactive SQL Notebook, HTML Snapshot & Explain Diff (F181-F194)"
+          onClick={() => openNotebookTab()}
+        />
+        <RibbonBtn
+          icon={<Cloud className="w-[18px] h-[18px] text-sky-400" />}
+          label="Cloud/MCP"
+          title="Docker, K8s, .env Scanner, Mock API & Built-in MCP Server (F161-F200)"
+          onClick={() => openCloudTab()}
         />
         <RibbonBtn
           icon={<Boxes className="w-[18px] h-[18px] text-violet-400" />}
