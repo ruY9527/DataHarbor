@@ -40,6 +40,12 @@ export interface ExportTargetContext {
   defaultName: string
 }
 
+export interface ToastItem {
+  id: string
+  level: 'info' | 'success' | 'error' | 'warn'
+  text: string
+}
+
 export interface LogMessage {
   id: string
   level: 'info' | 'success' | 'error' | 'warn'
@@ -101,6 +107,7 @@ interface WorkbenchState {
   history: QueryHistoryEntry[]
   snippets: SavedSnippet[]
   messages: LogMessage[]
+  toasts: ToastItem[]
   lastExplain: ExplainResult | null
 
   // UI & Settings
@@ -158,6 +165,8 @@ interface WorkbenchState {
   saveSnippet: (snippet: Omit<SavedSnippet, 'id' | 'updatedAt'> & { id?: string }) => Promise<void>
   deleteSnippet: (id: string) => Promise<void>
   addMessage: (msg: Omit<LogMessage, 'id' | 'timestamp'>) => void
+  pushToast: (toast: Omit<ToastItem, 'id'>) => void
+  dismissToast: (id: string) => void
   clearMessages: () => void
 
   // UI controls
@@ -192,6 +201,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   history: [],
   snippets: [],
   messages: [],
+  toasts: [],
   lastExplain: null,
 
   settings: {
@@ -221,8 +231,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       }))
     })
 
-    const [groups, connections, statusesArr, tabs, history, snippets, settings, aiConfig, httpStatus] =
-      await Promise.all([
+    try {
+      const [
+        groups,
+        connections,
+        statusesArr,
+        tabs,
+        history,
+        snippets,
+        settings,
+        aiConfig,
+        httpStatus
+      ] = await Promise.all([
         window.api.connections.listGroups(),
         window.api.connections.list(),
         window.api.connections.statuses(),
@@ -234,48 +254,55 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         window.api.tools.httpServerStatus()
       ])
 
-    const statuses: Record<string, ConnectionStatusInfo> = {}
-    for (const s of statusesArr) statuses[s.connectionId] = s
+      const statuses: Record<string, ConnectionStatusInfo> = {}
+      for (const s of statusesArr) statuses[s.connectionId] = s
 
-    // Apply theme class
-    document.documentElement.classList.toggle('dark', settings.theme === 'dark')
+      // Apply theme class
+      document.documentElement.classList.toggle('dark', settings.theme === 'dark')
 
-    const initialTabs: TabRecord[] =
-      tabs.length > 0
-        ? tabs
-        : [
-            {
-              id: genId('tab'),
-              connectionId: connections[0]?.id ?? null,
-              databaseName: connections[0]?.defaultDb ?? '',
-              title: 'query_1.sql',
-              tabType: 'sql',
-              sqlContent: '-- Welcome to DataHarbor\n-- Press F5 or Ctrl+Enter to execute SQL.\n',
-              cursorPos: 0,
-              sortOrder: 0,
-              updatedAt: Date.now()
-            }
-          ]
+      const initialTabs: TabRecord[] =
+        tabs.length > 0
+          ? tabs
+          : [
+              {
+                id: genId('tab'),
+                connectionId: connections[0]?.id ?? null,
+                databaseName: connections[0]?.defaultDb ?? '',
+                title: 'query_1.sql',
+                tabType: 'sql',
+                sqlContent: '-- Welcome to DataHarbor\n-- Press F5 or Ctrl+Enter to execute SQL.\n',
+                cursorPos: 0,
+                sortOrder: 0,
+                updatedAt: Date.now()
+              }
+            ]
 
-    set({
-      groups,
-      connections,
-      statuses,
-      tabs: initialTabs,
-      activeTabId: initialTabs[0]?.id ?? null,
-      activeConnectionId: initialTabs[0]?.connectionId ?? connections[0]?.id ?? null,
-      activeDatabase: initialTabs[0]?.databaseName ?? connections[0]?.defaultDb ?? '',
-      history,
-      snippets,
-      settings,
-      aiConfig,
-      httpStatus
-    })
+      set({
+        groups,
+        connections,
+        statuses,
+        tabs: initialTabs,
+        activeTabId: initialTabs[0]?.id ?? null,
+        activeConnectionId: initialTabs[0]?.connectionId ?? connections[0]?.id ?? null,
+        activeDatabase: initialTabs[0]?.databaseName ?? connections[0]?.defaultDb ?? '',
+        history,
+        snippets,
+        settings,
+        aiConfig,
+        httpStatus
+      })
 
-    get().addMessage({
-      level: 'info',
-      text: `DataHarbor ready. ${connections.length} saved connection(s) loaded.`
-    })
+      get().addMessage({
+        level: 'info',
+        text: `DataHarbor ready. ${connections.length} saved connection(s) loaded.`
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      get().addMessage({
+        level: 'error',
+        text: `Initialization error: ${msg}`
+      })
+    }
   },
 
   refreshConnections: async () => {
@@ -603,6 +630,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     const connId = tab.connectionId ?? get().activeConnectionId
     if (!connId) {
       get().addMessage({ level: 'warn', text: 'Select or connect to a database first.' })
+      get().pushToast({ level: 'warn', text: 'Please create or select a database connection first.' })
+      set({ modal: 'connection', editingConnection: null })
       return
     }
     const sql = (sqlOverride ?? tab.sqlContent).trim()
@@ -697,7 +726,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     if (!tab) return
     const connId = tab.connectionId ?? get().activeConnectionId
     const sql = (sqlOverride ?? tab.sqlContent).trim()
-    if (!connId || !sql) return
+    if (!connId) {
+      get().pushToast({ level: 'warn', text: 'Connect to a database first to run EXPLAIN.' })
+      return
+    }
+    if (!sql) {
+      get().pushToast({ level: 'warn', text: 'Enter a SQL query first.' })
+      return
+    }
     try {
       const plan = await window.api.query.explain(
         connId,
@@ -746,6 +782,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         ...s.messages
       ].slice(0, 300)
     }))
+  },
+
+  pushToast: (toast) => {
+    const id = genId('toast')
+    set((s) => ({ toasts: [...s.toasts, { ...toast, id }].slice(-4) }))
+    setTimeout(() => {
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+    }, 3200)
+  },
+
+  dismissToast: (id) => {
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
   },
 
   clearMessages: () => set({ messages: [] }),

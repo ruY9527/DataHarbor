@@ -1,13 +1,20 @@
 import React, { useEffect, useRef } from 'react'
 import { EditorState, Compartment } from '@codemirror/state'
-import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightActiveLine } from '@codemirror/view'
+import {
+  EditorView,
+  keymap,
+  lineNumbers,
+  highlightActiveLineGutter,
+  highlightActiveLine
+} from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search'
 import { autocompletion, completionKeymap } from '@codemirror/autocomplete'
 import { sql as sqlLang, MySQL, PostgreSQL, SQLite } from '@codemirror/lang-sql'
-import { oneDark } from '@codemirror/theme-one-dark'
+import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark'
 import { format as formatSql } from 'sql-formatter'
-import { Play, Wand2, Download, FileSearch } from 'lucide-react'
+import { Play, Square, Wand2, Download, FileSearch } from 'lucide-react'
 import type { DbType, TabRecord } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
 
@@ -15,6 +22,41 @@ interface Props {
   tab: TabRecord
   readOnly?: boolean
 }
+
+const obsidianEditorTheme = EditorView.theme(
+  {
+    '&': {
+      backgroundColor: 'var(--dh-bg-editor)',
+      color: 'var(--dh-text)'
+    },
+    '.cm-content': {
+      caretColor: '#60a5fa'
+    },
+    '&.cm-focused .cm-cursor': {
+      borderLeftColor: '#60a5fa'
+    },
+    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+      backgroundColor: 'rgba(59, 130, 246, 0.25)'
+    }
+  },
+  { dark: true }
+)
+
+const lightEditorTheme = EditorView.theme(
+  {
+    '&': {
+      backgroundColor: 'var(--dh-bg-editor)',
+      color: 'var(--dh-text)'
+    },
+    '.cm-content': {
+      caretColor: '#2563eb'
+    },
+    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+      backgroundColor: 'rgba(37, 99, 235, 0.16)'
+    }
+  },
+  { dark: false }
+)
 
 function getDialect(dbType?: DbType) {
   if (dbType === 'mysql') return MySQL
@@ -37,13 +79,17 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
   const {
     connections,
     settings,
+    tabRuntime,
     updateTabSql,
     executeTabQuery,
+    cancelTabQuery,
     explainTabQuery,
-    openExportModal
+    openExportModal,
+    pushToast
   } = useWorkbenchStore()
 
   const conn = connections.find((c) => c.id === tab.connectionId)
+  const runtime = tabRuntime[tab.id]
   const isDark = settings.theme === 'dark'
 
   const getSelectedOrAll = (): string => {
@@ -69,7 +115,10 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
         highlightSelectionMatches(),
         autocompletion(),
         EditorState.readOnly.of(readOnly),
-        themeCompRef.current.of(isDark ? oneDark : []),
+        themeCompRef.current.of([
+          isDark ? obsidianEditorTheme : lightEditorTheme,
+          syntaxHighlighting(isDark ? oneDarkHighlightStyle : defaultHighlightStyle)
+        ]),
         sqlCompRef.current.of(sqlLang({ dialect: getDialect(conn?.dbType) })),
         keymap.of([
           {
@@ -103,7 +152,6 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
     const view = new EditorView({ state, parent: containerRef.current })
     viewRef.current = view
 
-    // Load autocomplete schema lazily from MetadataCache
     if (tab.connectionId && tab.databaseName) {
       void window.api.metadata
         .autocomplete(tab.connectionId, tab.databaseName, tab.schemaName)
@@ -128,15 +176,16 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id, readOnly])
 
-  // Sync theme changes
   useEffect(() => {
     if (!viewRef.current) return
     viewRef.current.dispatch({
-      effects: themeCompRef.current.reconfigure(isDark ? oneDark : [])
+      effects: themeCompRef.current.reconfigure([
+        isDark ? obsidianEditorTheme : lightEditorTheme,
+        syntaxHighlighting(isDark ? oneDarkHighlightStyle : defaultHighlightStyle)
+      ])
     })
   }, [isDark])
 
-  // Sync external SQL updates (e.g. snippet insert)
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
@@ -156,55 +205,80 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
         keywordCase: 'upper'
       })
       updateTabSql(tab.id, formatted)
+      pushToast({ level: 'success', text: 'SQL formatted.' })
     } catch {
-      // ignore unparseable SQL gracefully
+      pushToast({ level: 'warn', text: 'Could not format SQL syntax.' })
     }
   }
 
   return (
-    <div className="flex flex-col h-full min-h-[120px] bg-white dark:bg-slate-950">
+    <div className="flex flex-col h-full min-h-[120px] dh-editor">
       {!readOnly && (
-        <div className="h-8 shrink-0 flex items-center justify-between px-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70">
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => void executeTabQuery(tab.id, getSelectedOrAll())}
-              className="h-6 px-2 text-[11px] font-medium rounded bg-emerald-600/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600/25 inline-flex items-center gap-1 cursor-pointer"
-              title="Run selected or all SQL (F5 / Ctrl+Enter)"
-            >
-              <Play className="w-3 h-3 fill-current" /> Run
-            </button>
+        <div className="h-9 shrink-0 flex items-center justify-between px-3 border-b dh-border dh-surface">
+          <div className="flex items-center gap-1.5">
+            {runtime?.loading ? (
+              <button
+                onClick={() => void cancelTabQuery(tab.id)}
+                className="h-6 px-2.5 text-[11.5px] font-medium rounded-md bg-rose-600 hover:bg-rose-500 text-white inline-flex items-center gap-1.5 cursor-pointer"
+                title="Cancel Running Query"
+              >
+                <Square className="w-2.5 h-2.5 fill-current" /> Stop
+              </button>
+            ) : (
+              <button
+                onClick={() => void executeTabQuery(tab.id, getSelectedOrAll())}
+                className="h-6 px-2.5 text-[11.5px] font-medium rounded-md bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                title="Run selected or all SQL (F5 / Ctrl+Enter)"
+              >
+                <Play className="w-3 h-3 fill-current" /> Run
+              </button>
+            )}
+
+            <div className="h-4 w-px mx-1 bg-slate-500/20" />
+
             <button
               onClick={handleFormat}
-              className="h-6 px-2 text-[11px] rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 cursor-pointer"
+              className="h-6 px-2 dh-btn dh-muted text-[11.5px]"
               title="Format SQL"
             >
               <Wand2 className="w-3 h-3" /> Format
             </button>
             <button
               onClick={() => void explainTabQuery(tab.id, getSelectedOrAll())}
-              className="h-6 px-2 text-[11px] rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 cursor-pointer"
-              title="Explain Plan"
+              className="h-6 px-2 dh-btn dh-muted text-[11.5px]"
+              title="Explain Execution Plan"
             >
               <FileSearch className="w-3 h-3" /> Explain
             </button>
           </div>
-          <button
-            onClick={() =>
-              tab.connectionId &&
-              openExportModal({
-                connectionId: tab.connectionId,
-                sql: getSelectedOrAll(),
-                database: tab.databaseName,
-                schema: tab.schemaName,
-                defaultName: tab.title.replace(/\.sql$/i, '')
-              })
-            }
-            disabled={!tab.connectionId}
-            className="h-6 px-2 text-[11px] rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
-            title="Stream Export Result"
-          >
-            <Download className="w-3 h-3" /> Export
-          </button>
+
+          <div className="flex items-center gap-2">
+            {conn && (
+              <span className="text-[10.5px] uppercase font-mono dh-subtle">
+                {conn.dbType}
+                {tab.databaseName ? ` · ${tab.databaseName}` : ''}
+              </span>
+            )}
+            <button
+              onClick={() => {
+                if (!tab.connectionId) {
+                  pushToast({ level: 'warn', text: 'Connect to a database before exporting.' })
+                  return
+                }
+                openExportModal({
+                  connectionId: tab.connectionId,
+                  sql: getSelectedOrAll(),
+                  database: tab.databaseName,
+                  schema: tab.schemaName,
+                  defaultName: tab.title.replace(/\.sql$/i, '')
+                })
+              }}
+              className="h-6 px-2 dh-btn dh-muted text-[11.5px]"
+              title="Stream Export Result"
+            >
+              <Download className="w-3 h-3" /> Export
+            </button>
+          </div>
         </div>
       )}
       <div ref={containerRef} className="flex-1 overflow-hidden" />

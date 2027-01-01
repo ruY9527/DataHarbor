@@ -4,10 +4,36 @@
 
 :root {
   color-scheme: light;
+  --dh-bg-app: #f7f8fa;
+  --dh-bg-sidebar: #f2f4f7;
+  --dh-bg-surface: #ffffff;
+  --dh-bg-editor: #ffffff;
+  --dh-bg-elevated: #eceff3;
+  --dh-bg-hover: rgba(15, 23, 42, 0.055);
+  --dh-border: rgba(15, 23, 42, 0.08);
+  --dh-border-strong: rgba(15, 23, 42, 0.14);
+  --dh-text: #18181b;
+  --dh-text-muted: #52525b;
+  --dh-text-subtle: #a1a1aa;
+  --dh-accent: #2563eb;
+  --dh-accent-soft: rgba(37, 99, 235, 0.1);
 }
 
 .dark {
   color-scheme: dark;
+  --dh-bg-app: #0c0e12;
+  --dh-bg-sidebar: #101318;
+  --dh-bg-surface: #141820;
+  --dh-bg-editor: #0e1116;
+  --dh-bg-elevated: #191e28;
+  --dh-bg-hover: rgba(255, 255, 255, 0.06);
+  --dh-border: rgba(255, 255, 255, 0.065);
+  --dh-border-strong: rgba(255, 255, 255, 0.13);
+  --dh-text: #e4e7ec;
+  --dh-text-muted: #8a94a6;
+  --dh-text-subtle: #555f70;
+  --dh-accent: #3b82f6;
+  --dh-accent-soft: rgba(59, 130, 246, 0.15);
 }
 
 html,
@@ -17,34 +43,118 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background-color: var(--dh-bg-app);
+  color: var(--dh-text);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Custom sleek scrollbars for dense IDE tables */
+/* Surface utility classes backed by theme tokens */
+.dh-app { background-color: var(--dh-bg-app); color: var(--dh-text); }
+.dh-sidebar { background-color: var(--dh-bg-sidebar); }
+.dh-surface { background-color: var(--dh-bg-surface); }
+.dh-editor { background-color: var(--dh-bg-editor); }
+.dh-elevated { background-color: var(--dh-bg-elevated); }
+.dh-border { border-color: var(--dh-border); }
+.dh-border-strong { border-color: var(--dh-border-strong); }
+.dh-muted { color: var(--dh-text-muted); }
+.dh-subtle { color: var(--dh-text-subtle); }
+
+.dh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
+  cursor: pointer;
+}
+.dh-btn:hover:not(:disabled) {
+  background-color: var(--dh-bg-hover);
+}
+.dh-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.dh-input {
+  background-color: var(--dh-bg-editor);
+  border: 1px solid var(--dh-border-strong);
+  color: var(--dh-text);
+  border-radius: 6px;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.dh-input:focus {
+  border-color: var(--dh-accent);
+  box-shadow: 0 0 0 2px var(--dh-accent-soft);
+}
+
+.dh-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 500;
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  background-color: var(--dh-bg-elevated);
+  border: 1px solid var(--dh-border-strong);
+  color: var(--dh-text-muted);
+}
+
+/* Sleek scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
-
 ::-webkit-scrollbar-track {
   background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
-  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.55);
+  background: rgba(148, 163, 184, 0.42);
 }
 
+/* CodeMirror integration */
 .cm-editor {
   height: 100%;
   font-size: 13px;
+  line-height: 1.6;
   font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+  background-color: var(--dh-bg-editor) !important;
 }
-
+.cm-editor.cm-focused {
+  outline: none !important;
+}
 .cm-editor .cm-scroller {
   overflow: auto;
+  padding-top: 6px;
+}
+.cm-editor .cm-gutters {
+  background-color: var(--dh-bg-editor) !important;
+  border-right: 1px solid var(--dh-border) !important;
+  color: var(--dh-text-subtle) !important;
+  padding-right: 6px;
+}
+.cm-editor .cm-activeLine {
+  background-color: rgba(148, 163, 184, 0.06) !important;
+}
+.cm-editor .cm-activeLineGutter {
+  background-color: transparent !important;
+  color: var(--dh-text-muted) !important;
+}
+/* Fix harsh default orange SQL comments in light mode */
+html:not(.dark) .cm-editor .ͼe,
+html:not(.dark) .cm-editor .ͼm {
+  color: #8a94a6 !important;
+  font-style: italic;
 }

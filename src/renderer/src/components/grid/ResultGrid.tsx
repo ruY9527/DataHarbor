@@ -21,7 +21,9 @@ import {
   ArrowUpDown,
   Lock,
   Loader2,
-  Check
+  Check,
+  Terminal,
+  Database
 } from 'lucide-react'
 import type { CellMutation, SqlValue, TabRecord } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
@@ -38,7 +40,9 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
     updateTabRuntime,
     fetchTabPage,
     openExportModal,
-    addMessage
+    addMessage,
+    pushToast,
+    setModal
   } = useWorkbenchStore()
 
   const runtime = tabRuntime[tab.id]
@@ -83,7 +87,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
           const rowKey = String(row.index)
           const isDeleted = deletedRowKeys.includes(rowKey)
           return (
-            <div className="flex items-center justify-between gap-1 text-slate-400 font-mono text-[11px]">
+            <div className="flex items-center justify-between gap-1 dh-subtle font-mono text-[11px]">
               <span className={cn(isDeleted && 'line-through text-rose-500')}>
                 {isNew ? '+' : row.index + 1}
               </span>
@@ -113,7 +117,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
         accessorKey: c.name,
         header: () => (
           <div className="flex items-center gap-1 truncate">
-            {c.isPrimaryKey && <span className="text-[10px] text-amber-500 font-bold">PK</span>}
+            {c.isPrimaryKey && <span className="text-[10px] text-amber-400 font-bold">PK</span>}
             <span className="truncate">{c.name}</span>
           </div>
         ),
@@ -137,7 +141,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                   if (e.key === 'Enter') commitCellDraft(row.index, c.name, editValue, isNew)
                   if (e.key === 'Escape') setEditingCell(null)
                 }}
-                className="w-full h-full px-1.5 bg-sky-500/15 outline outline-1 outline-sky-500 text-xs font-mono"
+                className="w-full h-full px-1.5 bg-blue-500/15 outline outline-1 outline-blue-500 text-xs font-mono"
               />
             )
           }
@@ -146,8 +150,8 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
             <div
               className={cn(
                 'truncate w-full h-full flex items-center cursor-cell font-mono text-[12px]',
-                isDirty && 'bg-amber-500/20 text-amber-700 dark:text-amber-300 font-medium',
-                rawVal === null && 'text-slate-400 italic'
+                isDirty && 'bg-amber-500/20 text-amber-500 font-medium',
+                rawVal === null && 'dh-subtle italic'
               )}
               onDoubleClick={() => {
                 if (canEdit) {
@@ -155,6 +159,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                   setEditValue(rawVal === null ? '' : String(rawVal))
                 } else {
                   void navigator.clipboard.writeText(rawVal === null ? '' : String(rawVal))
+                  pushToast({ level: 'info', text: 'Cell value copied.' })
                 }
               }}
               title={rawVal === null ? 'NULL' : String(rawVal)}
@@ -266,10 +271,14 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
         text: `Committed ${res.statements.length} statement(s), ${res.affectedRows} row(s) affected.`,
         durationMs: res.durationMs
       })
+      pushToast({ level: 'success', text: `Committed ${res.affectedRows} row(s).` })
       setPreviewSql(null)
       await fetchTabPage(tab.id)
     } catch (err) {
-      addMessage({ level: 'error', text: `Commit failed (rolled back): ${err instanceof Error ? err.message : String(err)}` })
+      addMessage({
+        level: 'error',
+        text: `Commit failed (rolled back): ${err instanceof Error ? err.message : String(err)}`
+      })
     } finally {
       setCommitting(false)
     }
@@ -283,13 +292,14 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
     )
     await navigator.clipboard.writeText(csv)
     setCopiedNotice(true)
+    pushToast({ level: 'success', text: 'Copied current result page as CSV.' })
     setTimeout(() => setCopiedNotice(false), 1500)
   }
 
   if (runtime?.loading) {
     return (
-      <div className="flex-1 flex items-center justify-center text-xs text-slate-400 gap-2">
-        <Loader2 className="w-4 h-4 animate-spin text-sky-500" />
+      <div className="flex-1 flex items-center justify-center text-xs dh-muted gap-2 dh-app">
+        <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
         Running query...
       </div>
     )
@@ -297,7 +307,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
 
   if (runtime?.error) {
     return (
-      <div className="flex-1 p-4 text-xs text-rose-500 font-mono bg-rose-500/5 overflow-auto">
+      <div className="flex-1 p-4 text-xs text-rose-400 font-mono bg-rose-500/8 overflow-auto">
         {runtime.error}
       </div>
     )
@@ -305,8 +315,35 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
 
   if (!result) {
     return (
-      <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
-        No results yet. Run a query (F5 / Ctrl+Enter) or double-click a table.
+      <div className="flex-1 flex flex-col items-center justify-center p-6 dh-editor text-center gap-3">
+        <div className="w-9 h-9 rounded-lg dh-elevated flex items-center justify-center dh-subtle">
+          <Terminal className="w-4 h-4" />
+        </div>
+        <div className="space-y-1">
+          <p className="text-[12.5px] font-medium">No results yet</p>
+          <p className="text-[11.5px] dh-muted">
+            Run a query or double-click a table in the Explorer to inspect rows.
+          </p>
+        </div>
+        <div className="flex items-center gap-4 text-[11px] dh-subtle pt-1">
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="dh-kbd">F5</kbd> Execute
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="dh-kbd">Ctrl+N</kbd> New Tab
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <kbd className="dh-kbd">Ctrl+K</kbd> Commands
+          </span>
+        </div>
+        {connections.length === 0 && (
+          <button
+            onClick={() => setModal('connection', null)}
+            className="mt-1 h-7 px-3 text-[11.5px] font-medium rounded-md bg-blue-600/12 text-blue-500 hover:bg-blue-600 hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Database className="w-3.5 h-3.5" /> Add connection
+          </button>
+        )}
       </div>
     )
   }
@@ -317,9 +354,9 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
       : 1
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-white dark:bg-slate-950">
+    <div className="flex-1 flex flex-col min-h-0 dh-editor">
       {/* Grid toolbar */}
-      <div className="h-8 shrink-0 flex items-center justify-between gap-2 px-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-[11px]">
+      <div className="h-9 shrink-0 flex items-center justify-between gap-2 px-3 border-b dh-border dh-surface text-[11px]">
         <div className="flex items-center gap-1.5 min-w-0">
           {isTableTab && (
             <>
@@ -332,18 +369,18 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                   }
                 }}
                 placeholder="WHERE filter (e.g. id > 10)"
-                className="h-6 w-48 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
+                className="h-6 w-52 px-2 dh-input font-mono text-[11px]"
               />
               <button
                 onClick={() => void fetchTabPage(tab.id, 1, { filterClause: filterInput })}
-                className="h-6 px-2 rounded hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                className="h-6 w-6 dh-btn dh-muted"
                 title="Refresh"
               >
                 <RefreshCw className="w-3 h-3" />
               </button>
 
               {!canEdit && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/12 text-amber-500">
                   <Lock className="w-2.5 h-2.5" />
                   {conn?.readOnly ? 'Read-Only' : 'No PK (Read-Only)'}
                 </span>
@@ -357,7 +394,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                       for (const c of result.columns) emptyRow[c.name] = null
                       updateTabRuntime(tab.id, { newRows: [...newRows, emptyRow] })
                     }}
-                    className="h-6 px-2 rounded hover:bg-slate-200 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                    className="h-6 px-2 dh-btn text-[11px]"
                   >
                     <Plus className="w-3 h-3" /> Add Row
                   </button>
@@ -365,7 +402,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                     <>
                       <button
                         onClick={() => void handlePreviewSql()}
-                        className="h-6 px-2 rounded bg-amber-600 hover:bg-amber-500 text-white inline-flex items-center gap-1 font-medium cursor-pointer"
+                        className="h-6 px-2.5 rounded-md bg-amber-600 hover:bg-amber-500 text-white inline-flex items-center gap-1 font-medium cursor-pointer"
                       >
                         <Eye className="w-3 h-3" /> Preview SQL & Commit
                       </button>
@@ -377,7 +414,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                             newRows: []
                           })
                         }
-                        className="h-6 px-2 rounded hover:bg-slate-200 dark:hover:bg-slate-800 inline-flex items-center gap-1 text-slate-500 cursor-pointer"
+                        className="h-6 px-2 dh-btn dh-muted text-[11px]"
                       >
                         <RotateCcw className="w-3 h-3" /> Discard
                       </button>
@@ -388,7 +425,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
             </>
           )}
           {!isTableTab && (
-            <span className="text-slate-500">
+            <span className="dh-muted tabular-nums">
               {result.columns.length > 0
                 ? `${result.rowCount.toLocaleString()} row(s) · ${result.durationMs}ms`
                 : result.message || `OK (${result.durationMs}ms)`}
@@ -402,17 +439,17 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
               <button
                 disabled={(runtime?.page ?? 1) <= 1}
                 onClick={() => void fetchTabPage(tab.id, (runtime?.page ?? 1) - 1)}
-                className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
+                className="h-6 w-6 dh-btn dh-muted"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-              <span className="text-slate-500 tabular-nums">
+              <span className="dh-muted tabular-nums px-1">
                 {runtime?.page ?? 1} / {totalPages}
               </span>
               <button
                 disabled={(runtime?.page ?? 1) >= totalPages}
                 onClick={() => void fetchTabPage(tab.id, (runtime?.page ?? 1) + 1)}
-                className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
+                className="h-6 w-6 dh-btn dh-muted"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
@@ -423,7 +460,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
             <>
               <button
                 onClick={() => void handleCopyCsv()}
-                className="h-6 px-2 rounded hover:bg-slate-200 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                className="h-6 px-2 dh-btn dh-muted text-[11px]"
                 title="Copy current page as CSV"
               >
                 {copiedNotice ? (
@@ -448,7 +485,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                     defaultName: tab.tableName || 'query_result'
                   })
                 }
-                className="h-6 px-2 rounded hover:bg-slate-200 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                className="h-6 px-2 dh-btn dh-muted text-[11px]"
                 title="Streaming export to CSV/JSON/SQL"
               >
                 <Download className="w-3 h-3" /> Export
@@ -460,30 +497,28 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
 
       {/* Virtualized Table */}
       {result.columns.length === 0 ? (
-        <div className="p-4 text-xs font-mono text-emerald-600 dark:text-emerald-400">
+        <div className="p-4 text-xs font-mono text-emerald-500">
           {result.message || 'Statement executed successfully.'}
         </div>
       ) : (
         <div ref={parentRef} className="flex-1 overflow-auto relative">
           <div style={{ minWidth: table.getTotalSize() }}>
-            {/* Sticky Header */}
-            <div className="sticky top-0 z-10 flex border-b border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900">
+            <div className="sticky top-0 z-10 flex border-b dh-border dh-elevated">
               {table.getFlatHeaders().map((header) => (
                 <div
                   key={header.id}
                   style={{ width: header.getSize() }}
                   onClick={header.column.getToggleSortingHandler()}
-                  className="shrink-0 h-7 px-2 flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800 cursor-pointer select-none hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  className="shrink-0 h-7 px-2 flex items-center justify-between gap-1 text-[11px] font-semibold border-r dh-border cursor-pointer select-none hover:bg-slate-500/10"
                 >
                   {flexRender(header.column.columnDef.header, header.getContext())}
                   {header.column.getCanSort() && (
-                    <ArrowUpDown className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                    <ArrowUpDown className="w-2.5 h-2.5 dh-subtle shrink-0" />
                   )}
                 </div>
               ))}
             </div>
 
-            {/* Virtual Rows */}
             <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
               {rowVirtualizer.getVirtualItems().map((vRow) => {
                 const row = rows[vRow.index]
@@ -492,8 +527,8 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                   <div
                     key={row.id}
                     className={cn(
-                      'group/row absolute left-0 right-0 flex border-b border-slate-100 dark:border-slate-800/70 hover:bg-sky-500/5',
-                      vRow.index % 2 === 1 && 'bg-slate-50/50 dark:bg-slate-900/30',
+                      'group/row absolute left-0 right-0 flex border-b dh-border hover:bg-blue-500/8',
+                      vRow.index % 2 === 1 && 'bg-slate-500/[0.03]',
                       isDeleted && 'bg-rose-500/10 line-through opacity-70'
                     )}
                     style={{
@@ -505,7 +540,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                       <div
                         key={cell.id}
                         style={{ width: cell.column.getSize() }}
-                        className="shrink-0 h-full px-2 flex items-center border-r border-slate-100 dark:border-slate-800/70 overflow-hidden"
+                        className="shrink-0 h-full px-2 flex items-center border-r dh-border overflow-hidden"
                       >
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </div>
@@ -520,30 +555,27 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
 
       {/* Preview SQL & Commit Modal */}
       {previewSql && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-2xl rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
-            <div className="h-10 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
+          <div className="w-full max-w-2xl rounded-xl border dh-border-strong dh-surface shadow-2xl overflow-hidden">
+            <div className="h-11 px-4 flex items-center justify-between border-b dh-border">
               <span className="text-sm font-semibold">
                 Preview Transaction SQL ({previewSql.length} statement{previewSql.length === 1 ? '' : 's'})
               </span>
             </div>
-            <pre className="p-4 max-h-80 overflow-auto text-xs font-mono bg-slate-950 text-emerald-300">
+            <pre className="p-4 max-h-80 overflow-auto text-xs font-mono dh-editor text-emerald-400">
               {`BEGIN;\n\n${previewSql.join('\n')}\n\nCOMMIT;`}
             </pre>
-            <div className="h-12 px-4 flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
-              <button
-                onClick={() => setPreviewSql(null)}
-                className="h-8 px-3 text-xs rounded hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
-              >
+            <div className="h-12 px-4 flex items-center justify-end gap-2 border-t dh-border dh-elevated">
+              <button onClick={() => setPreviewSql(null)} className="h-8 px-3 dh-btn dh-muted">
                 Cancel
               </button>
               <button
                 disabled={committing}
                 onClick={() => void handleCommit()}
-                className="h-8 px-3 text-xs font-medium rounded bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-3.5 text-xs font-medium rounded-md bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {committing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Confirm & Commit Transaction
+                Confirm & Commit
               </button>
             </div>
           </div>

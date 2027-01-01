@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { X, FolderOpen, CheckCircle2, AlertCircle, Loader2, Shield } from 'lucide-react'
 import type { ConnectionInput, DbType, EnvTag } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
@@ -41,6 +41,32 @@ export const ConnectionModal: React.FC = () => {
   const [testing, setTesting] = useState(false)
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (modal !== 'connection') return
+    setName(editingConnection?.name ?? '')
+    setDbType(editingConnection?.dbType ?? 'sqlite')
+    setGroupId(editingConnection?.groupId ?? '')
+    setHost(editingConnection?.host ?? '127.0.0.1')
+    setPort(editingConnection?.port || (editingConnection?.dbType === 'postgres' ? 5432 : 3306))
+    setUsername(editingConnection?.username ?? (editingConnection?.dbType === 'postgres' ? 'postgres' : 'root'))
+    setPassword('')
+    setDefaultDb(editingConnection?.defaultDb ?? '')
+    setFilePath(editingConnection?.filePath ?? '')
+    const tag: EnvTag = editingConnection?.envTag ?? 'local'
+    setEnvTag(tag)
+    setColor(editingConnection?.color ?? ENV_COLORS[tag])
+    setReadOnly(editingConnection?.readOnly ?? false)
+    setSslEnabled(editingConnection?.sslConfig?.enabled ?? false)
+    setSshEnabled(editingConnection?.sshConfig?.enabled ?? false)
+    setSshHost(editingConnection?.sshConfig?.host ?? '')
+    setSshPort(editingConnection?.sshConfig?.port ?? 22)
+    setSshUser(editingConnection?.sshConfig?.username ?? '')
+    setSshPassword('')
+    setSshKeyPath(editingConnection?.sshConfig?.privateKeyPath ?? '')
+    setSshAuthType(editingConnection?.sshConfig?.authType ?? 'password')
+    setTestMsg(null)
+  }, [modal, editingConnection])
 
   if (modal !== 'connection') return null
 
