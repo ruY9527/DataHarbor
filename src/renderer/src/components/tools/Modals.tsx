@@ -17,6 +17,8 @@ export const GlobalModals: React.FC = () => {
     openErTab,
     openOpsTab,
     openAnalyticsTab,
+    openProTab,
+    openQueryBuilderTab,
     settings,
     updateSettings,
     aiConfig,
@@ -60,6 +62,8 @@ export const GlobalModals: React.FC = () => {
       { label: 'Open Feature Hub / Global Search', hint: 'Ctrl+P', run: () => setModal('featureHub') },
       { label: 'Open Ops Monitor & Diagnostics', hint: 'F071-F080', run: () => openOpsTab() },
       { label: 'Open Analytics, Charts & BI', hint: 'F061-F070', run: () => openAnalyticsTab() },
+      { label: 'Open Pro Studio (Refactor / Search DB / Data Diff)', hint: 'F201-F299', run: () => openProTab() },
+      { label: 'Open Visual Query Builder', hint: 'F300', run: () => openQueryBuilderTab() },
       { label: 'Open Schema Diff & Sync', hint: 'Phase 3', run: () => openDiffTab() },
       {
         label: 'Open ER Diagram',
@@ -103,6 +107,8 @@ export const GlobalModals: React.FC = () => {
                     a.label.startsWith('Open ER') ||
                     a.label.startsWith('Open Ops') ||
                     a.label.startsWith('Open Analytics') ||
+                    a.label.startsWith('Open Pro') ||
+                    a.label.startsWith('Open Visual') ||
                     a.label.startsWith('Toggle')
                   ) {
                     setModal(null)

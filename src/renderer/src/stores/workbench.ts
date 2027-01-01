@@ -163,6 +163,8 @@ interface WorkbenchState {
   openGovernanceTab: () => void
   openNotebookTab: () => void
   openCloudTab: () => void
+  openProTab: () => void
+  openQueryBuilderTab: () => void
   restoreWorkspace: (ws: WorkspaceSnapshot) => void
   closeTab: (id: string) => void
   setActiveTab: (id: string) => void
@@ -722,6 +724,56 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       databaseName: get().activeDatabase,
       title: 'Cloud & MCP',
       tabType: 'cloud',
+      sqlContent: '',
+      cursorPos: 0,
+      sortOrder: get().tabs.length,
+      updatedAt: Date.now()
+    }
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      tabRuntime: { ...s.tabRuntime, [tab.id]: { ...DEFAULT_RUNTIME } }
+    }))
+    get().persistTabs()
+  },
+
+  openProTab: () => {
+    const existing = get().tabs.find((t) => t.tabType === 'pro')
+    if (existing) {
+      set({ activeTabId: existing.id })
+      return
+    }
+    const tab: TabRecord = {
+      id: genId('pro'),
+      connectionId: get().activeConnectionId,
+      databaseName: get().activeDatabase,
+      title: 'Pro Studio',
+      tabType: 'pro',
+      sqlContent: '',
+      cursorPos: 0,
+      sortOrder: get().tabs.length,
+      updatedAt: Date.now()
+    }
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      tabRuntime: { ...s.tabRuntime, [tab.id]: { ...DEFAULT_RUNTIME } }
+    }))
+    get().persistTabs()
+  },
+
+  openQueryBuilderTab: () => {
+    const existing = get().tabs.find((t) => t.tabType === 'qbuilder')
+    if (existing) {
+      set({ activeTabId: existing.id })
+      return
+    }
+    const tab: TabRecord = {
+      id: genId('qb'),
+      connectionId: get().activeConnectionId,
+      databaseName: get().activeDatabase,
+      title: 'Query Builder',
+      tabType: 'qbuilder',
       sqlContent: '',
       cursorPos: 0,
       sortOrder: get().tabs.length,

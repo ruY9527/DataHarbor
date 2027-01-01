@@ -29,6 +29,7 @@ import type { CellMutation, SqlValue, TabRecord } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
 import { cn, formatCsvFromRows } from '../../lib/utils'
 import { maskCellValue, formatRowsForClipboard } from '../../lib/data-helpers'
+import { decodeTimestampOrSnowflake } from '../../lib/sql-refactor'
 
 interface Props {
   tab: TabRecord
@@ -65,6 +66,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
   const [previewSql, setPreviewSql] = useState<string[] | null>(null)
   const [committing, setCommitting] = useState(false)
   const [filterInput, setFilterInput] = useState(runtime?.filterClause ?? '')
+  const [gridSearch, setGridSearch] = useState('')
   const [copiedNotice, setCopiedNotice] = useState(false)
 
   const parentRef = useRef<HTMLDivElement | null>(null)
@@ -157,12 +159,18 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
             rawVal === null
               ? 'NULL'
               : maskCellValue(c.name, rawVal, settings.maskingRules ?? []) ?? String(rawVal)
+          const decodedTs = decodeTimestampOrSnowflake(rawVal)
+          const isColorHex = /^#[0-9a-fA-F]{6}$/.test(displayedText)
+          const isMatch =
+            gridSearch.trim().length > 0 &&
+            displayedText.toLowerCase().includes(gridSearch.trim().toLowerCase())
 
           return (
             <div
               className={cn(
-                'truncate w-full h-full flex items-center cursor-cell font-mono text-[12px]',
+                'truncate w-full h-full flex items-center gap-1.5 cursor-cell font-mono text-[12px]',
                 isDirty && 'bg-amber-500/20 text-amber-500 font-medium',
+                isMatch && 'bg-blue-500/25 ring-1 ring-blue-400/50',
                 rawVal === null && 'dh-subtle italic'
               )}
               onDoubleClick={() => {
@@ -174,16 +182,22 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
                   pushToast({ level: 'info', text: 'Cell value copied.' })
                 }
               }}
-              title={displayedText}
+              title={decodedTs ? `${displayedText} (${decodedTs})` : displayedText}
             >
-              {displayedText}
+              {isColorHex && (
+                <span
+                  className="w-2.5 h-2.5 rounded-xs shrink-0 border border-white/20"
+                  style={{ backgroundColor: displayedText }}
+                />
+              )}
+              <span className="truncate">{displayedText}</span>
             </div>
           )
         }
       }))
     ]
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result?.columns, result?.rows.length, canEdit, dirtyEdits, deletedRowKeys, editingCell, editValue])
+  }, [result?.columns, result?.rows.length, canEdit, dirtyEdits, deletedRowKeys, editingCell, editValue, gridSearch])
 
   const commitCellDraft = (rowIndex: number, col: string, value: string, isNew: boolean): void => {
     setEditingCell(null)
@@ -445,6 +459,12 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
               >
                 HTML
               </button>
+              <input
+                value={gridSearch}
+                onChange={(e) => setGridSearch(e.target.value)}
+                placeholder="Find in grid (F214)..."
+                className="h-6 w-36 px-2 rounded border dh-border dh-editor text-[11px]"
+              />
             </div>
           )}
           {isTableTab && (

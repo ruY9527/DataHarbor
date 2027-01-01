@@ -57,6 +57,7 @@ import type { EcosystemService } from '../core/ecosystem-service'
 import type { GovernanceService } from '../core/governance-service'
 import type { CloudNativeService } from '../core/cloud-native-service'
 import type { DataHarborMcpServer } from '../core/mcp-server'
+import type { ProToolsService } from '../core/pro-tools-service'
 import {
   buildOfflineHtmlSnapshot,
   buildRedisNamespaceTree,
@@ -95,6 +96,7 @@ export interface AppContext {
   cloudNative: CloudNativeService
   mcpServer: DataHarborMcpServer
   tempWriteWindows: TempWriteWindowManager
+  proTools: ProToolsService
   portableMode: boolean
   getWindow: () => BrowserWindow | null
 }
@@ -923,4 +925,125 @@ export function registerIpcHandlers(ctx: AppContext): void {
     ctx.store.saveSettings({ mcpServerEnabled: false })
     return ctx.mcpServer.stop()
   })
+
+  // ---- F201-F300: Pro Pure Features ----
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_CLONE_TABLE,
+    (_e, connectionId: string, source: TableRef, newTableName: string, copyData: boolean) =>
+      ctx.proTools.cloneTable(connectionId, source, newTableName, copyData)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_TRUNCATE_TABLE,
+    (_e, connectionId: string, target: TableRef, resetAutoInc: boolean) =>
+      ctx.proTools.truncateTable(connectionId, target, resetAutoInc)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_RANDOM_SAMPLE,
+    (_e, connectionId: string, target: TableRef, sampleSize: number) =>
+      ctx.proTools.randomSample(connectionId, target, sampleSize)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_DATA_DIFF,
+    (_e, sourceConnId: string, sourceRef: TableRef, targetConnId: string, targetRef: TableRef, pkColumn: string) =>
+      ctx.proTools.diffTableData(sourceConnId, sourceRef, targetConnId, targetRef, pkColumn)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_FIND_DUPLICATES,
+    (_e, connectionId: string, target: TableRef, keyColumns: string[], pkColumn: string) =>
+      ctx.proTools.findDuplicates(connectionId, target, keyColumns, pkColumn)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_FIND_ORPHANS,
+    (_e, connectionId: string, childTarget: TableRef, childFkCol: string, parentTable: string, parentPkCol: string) =>
+      ctx.proTools.findOrphans(connectionId, childTarget, childFkCol, parentTable, parentPkCol)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_CLEAN_WHITESPACE_SQL,
+    (_e, connectionId: string, target: TableRef, column: string) =>
+      ctx.proTools.cleanWhitespaceSql(connectionId, target, column)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_RECONCILE_TABLES,
+    (
+      _e,
+      connectionId: string,
+      database: string,
+      leftTable: string,
+      rightTable: string,
+      joinKey: string,
+      leftAmountCol: string,
+      rightAmountCol: string
+    ) => ctx.proTools.reconcileTables(connectionId, database, leftTable, rightTable, joinKey, leftAmountCol, rightAmountCol)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_BIN_COLUMN,
+    (_e, connectionId: string, target: TableRef, column: string, bins: number) =>
+      ctx.proTools.binColumn(connectionId, target, column, bins)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_CLIPBOARD_CREATE_TABLE,
+    (_e, connectionId: string, database: string, tableName: string, rawText: string) =>
+      ctx.proTools.clipboardCreateTable(connectionId, database, tableName, rawText)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_EXPORT_SQLITE_PKG,
+    async (_e, connectionId: string, database: string, tables: string[]) => {
+      const win = ctx.getWindow()
+      const res = await dialog.showSaveDialog(win ?? undefined!, {
+        title: 'Export Portable SQLite Package',
+        defaultPath: `${database}_bundle.sqlite`,
+        filters: [{ name: 'SQLite', extensions: ['sqlite', 'db'] }]
+      })
+      if (res.canceled || !res.filePath) return null
+      return ctx.proTools.exportTablesToSqlite(connectionId, database, tables, res.filePath)
+    }
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_IMPORT_HTTP_API,
+    (_e, connectionId: string, database: string, tableName: string, url: string) =>
+      ctx.proTools.importHttpApi(connectionId, database, tableName, url)
+  )
+  ipcMain.handle(IPC_CHANNELS.PRO_AUTOINC_OVERFLOW, (_e, connectionId: string, database: string) =>
+    ctx.proTools.scanAutoIncOverflow(connectionId, database)
+  )
+  ipcMain.handle(IPC_CHANNELS.PRO_UTF8MB4_MIGRATION, (_e, connectionId: string, database: string) =>
+    ctx.proTools.generateUtf8mb4Migration(connectionId, database)
+  )
+  ipcMain.handle(IPC_CHANNELS.PRO_PG_EXTENSIONS, (_e, connectionId: string, database: string) =>
+    ctx.proTools.listPgExtensions(connectionId, database)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_REDIS_PREFIX_BATCH,
+    (_e, connectionId: string, database: string, prefix: string, action: 'preview' | 'delete' | 'ttl', ttlSeconds?: number) =>
+      ctx.proTools.redisPrefixBatch(connectionId, database, prefix, action, ttlSeconds)
+  )
+  ipcMain.handle(IPC_CHANNELS.PRO_REDIS_KEY_STATS, (_e, connectionId: string, database: string) =>
+    ctx.proTools.redisKeyStats(connectionId, database)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_SEARCH_DB_DATA,
+    (_e, connectionId: string, database: string, keyword: string) =>
+      ctx.proTools.searchDbData(connectionId, database, keyword)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_INFER_VIRTUAL_FKS,
+    (_e, connectionId: string, database: string, schema?: string) =>
+      ctx.proTools.inferVirtualFks(connectionId, database, schema)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_SHORTEST_JOIN_PATH,
+    (_e, connectionId: string, database: string, fromTable: string, toTable: string, schema?: string) =>
+      ctx.proTools.findShortestJoinPath(connectionId, database, fromTable, toTable, schema)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_TABLE_SNAPSHOT_CAPTURE,
+    (_e, connectionId: string, target: TableRef) =>
+      ctx.proTools.captureTableSnapshot(connectionId, target)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.PRO_TABLE_SNAPSHOT_DIFF,
+    (_e, connectionId: string, target: TableRef, snapshotId: string) =>
+      ctx.proTools.diffTableSnapshot(connectionId, target, snapshotId)
+  )
+  ipcMain.handle(IPC_CHANNELS.PRO_DAILY_REPORT, () => ctx.proTools.generateDailyReport())
 }

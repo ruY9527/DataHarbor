@@ -19,7 +19,9 @@ import {
   Boxes,
   ShieldCheck,
   BookOpen,
-  Cloud
+  Cloud,
+  Wrench,
+  Layers
 } from 'lucide-react'
 import { useWorkbenchStore } from '../../stores/workbench'
 import { t } from '../../lib/i18n'
@@ -69,6 +71,8 @@ export const TopBar: React.FC = () => {
     openGovernanceTab,
     openNotebookTab,
     openCloudTab,
+    openProTab,
+    openQueryBuilderTab,
     openDesignerTab,
     openExportModal,
     setModal,
@@ -197,6 +201,18 @@ export const TopBar: React.FC = () => {
           label="Cloud/MCP"
           title="Docker, K8s, .env Scanner, Mock API & Built-in MCP Server (F161-F200)"
           onClick={() => openCloudTab()}
+        />
+        <RibbonBtn
+          icon={<Wrench className="w-[18px] h-[18px] text-violet-400" />}
+          label="Pro Studio"
+          title="SQL Refactor, ORM Hydrator, Data Diff, Search DB & Shortest JOIN (F201-F299)"
+          onClick={() => openProTab()}
+        />
+        <RibbonBtn
+          icon={<Layers className="w-[18px] h-[18px] text-pink-400" />}
+          label="Builder"
+          title="Visual Query Builder (F300)"
+          onClick={() => openQueryBuilderTab()}
         />
         <RibbonBtn
           icon={<Boxes className="w-[18px] h-[18px] text-violet-400" />}

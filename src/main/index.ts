@@ -22,6 +22,7 @@ import { GovernanceService } from './core/governance-service'
 import { CloudNativeService } from './core/cloud-native-service'
 import { DataHarborMcpServer } from './core/mcp-server'
 import { TempWriteWindowManager } from './core/v3-enhancements'
+import { ProToolsService } from './core/pro-tools-service'
 import { registerIpcHandlers } from './ipc'
 
 let mainWindow: BrowserWindow | null = null
@@ -126,6 +127,7 @@ app.whenReady().then(() => {
   const governance = new GovernanceService(connections, store)
   cloudNative = new CloudNativeService(connections, store)
   mcpServer = new DataHarborMcpServer(connections, executor, store)
+  const proTools = new ProToolsService(connections, store)
 
   registerIpcHandlers({
     store,
@@ -145,6 +147,7 @@ app.whenReady().then(() => {
     cloudNative,
     mcpServer,
     tempWriteWindows,
+    proTools,
     portableMode,
     getWindow: () => mainWindow
   })

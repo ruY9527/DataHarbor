@@ -33,6 +33,8 @@ import { AnalyticsTab } from './components/tools/AnalyticsTab'
 import { GovernanceTab } from './components/tools/GovernanceTab'
 import { NotebookTab } from './components/tools/NotebookTab'
 import { CloudNativeTab } from './components/tools/CloudNativeTab'
+import { ProStudioTab } from './components/tools/ProStudioTab'
+import { QueryBuilderTab } from './components/tools/QueryBuilderTab'
 import { FeatureHubModal } from './components/tools/FeatureHubModal'
 import { GlobalModals } from './components/tools/Modals'
 import { cn } from './lib/utils'
@@ -50,7 +52,9 @@ const TAB_ICON: Record<TabType, React.ReactNode> = {
   analytics: <BarChart3 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />,
   governance: <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />,
   notebook: <FileCode2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />,
-  cloud: <Database className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+  cloud: <Database className="w-3.5 h-3.5 text-sky-400 shrink-0" />,
+  pro: <Wrench className="w-3.5 h-3.5 text-violet-400 shrink-0" />,
+  qbuilder: <Table2 className="w-3.5 h-3.5 text-pink-400 shrink-0" />
 }
 
 export const App: React.FC = () => {
@@ -214,6 +218,10 @@ export const App: React.FC = () => {
               <NotebookTab />
             ) : activeTab.tabType === 'cloud' ? (
               <CloudNativeTab />
+            ) : activeTab.tabType === 'pro' ? (
+              <ProStudioTab />
+            ) : activeTab.tabType === 'qbuilder' ? (
+              <QueryBuilderTab />
             ) : (
               <SchemaDiffTab />
             )}

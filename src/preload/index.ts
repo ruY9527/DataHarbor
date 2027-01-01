@@ -323,6 +323,53 @@ const api: DataHarborApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.NATIVE_SYSTEM_LOCK_EVENT, listener)
     }
   },
+  pro: {
+    cloneTable: (connectionId: string, source: TableRef, newTableName: string, copyData: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_CLONE_TABLE, connectionId, source, newTableName, copyData),
+    truncateTable: (connectionId: string, target: TableRef, resetAutoInc: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_TRUNCATE_TABLE, connectionId, target, resetAutoInc),
+    randomSample: (connectionId: string, target: TableRef, sampleSize: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_RANDOM_SAMPLE, connectionId, target, sampleSize),
+    dataDiff: (sourceConnId: string, sourceRef: TableRef, targetConnId: string, targetRef: TableRef, pkColumn: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_DATA_DIFF, sourceConnId, sourceRef, targetConnId, targetRef, pkColumn),
+    findDuplicates: (connectionId: string, target: TableRef, keyColumns: string[], pkColumn: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_FIND_DUPLICATES, connectionId, target, keyColumns, pkColumn),
+    findOrphans: (connectionId: string, childTarget: TableRef, childFkCol: string, parentTable: string, parentPkCol: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_FIND_ORPHANS, connectionId, childTarget, childFkCol, parentTable, parentPkCol),
+    cleanWhitespaceSql: (connectionId: string, target: TableRef, column: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_CLEAN_WHITESPACE_SQL, connectionId, target, column),
+    reconcileTables: (connectionId: string, database: string, leftTable: string, rightTable: string, joinKey: string, leftAmountCol: string, rightAmountCol: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_RECONCILE_TABLES, connectionId, database, leftTable, rightTable, joinKey, leftAmountCol, rightAmountCol),
+    binColumn: (connectionId: string, target: TableRef, column: string, bins: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_BIN_COLUMN, connectionId, target, column, bins),
+    clipboardCreateTable: (connectionId: string, database: string, tableName: string, rawText: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_CLIPBOARD_CREATE_TABLE, connectionId, database, tableName, rawText),
+    exportSqlitePackage: (connectionId: string, database: string, tables: string[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_EXPORT_SQLITE_PKG, connectionId, database, tables),
+    importHttpApi: (connectionId: string, database: string, tableName: string, url: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_IMPORT_HTTP_API, connectionId, database, tableName, url),
+    scanAutoIncOverflow: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_AUTOINC_OVERFLOW, connectionId, database),
+    generateUtf8mb4Migration: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_UTF8MB4_MIGRATION, connectionId, database),
+    listPgExtensions: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_PG_EXTENSIONS, connectionId, database),
+    redisPrefixBatch: (connectionId: string, database: string, prefix: string, action, ttlSeconds?: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_REDIS_PREFIX_BATCH, connectionId, database, prefix, action, ttlSeconds),
+    redisKeyStats: (connectionId: string, database: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_REDIS_KEY_STATS, connectionId, database),
+    searchDbData: (connectionId: string, database: string, keyword: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_SEARCH_DB_DATA, connectionId, database, keyword),
+    inferVirtualFks: (connectionId: string, database: string, schema?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_INFER_VIRTUAL_FKS, connectionId, database, schema),
+    findShortestJoinPath: (connectionId: string, database: string, fromTable: string, toTable: string, schema?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_SHORTEST_JOIN_PATH, connectionId, database, fromTable, toTable, schema),
+    captureTableSnapshot: (connectionId: string, target: TableRef) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_TABLE_SNAPSHOT_CAPTURE, connectionId, target),
+    diffTableSnapshot: (connectionId: string, target: TableRef, snapshotId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PRO_TABLE_SNAPSHOT_DIFF, connectionId, target, snapshotId),
+    generateDailyReport: () => ipcRenderer.invoke(IPC_CHANNELS.PRO_DAILY_REPORT)
+  },
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: ConnectionStatusInfo): void => {
       callback(status)

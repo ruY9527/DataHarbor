@@ -329,6 +329,8 @@ export type TabType =
   | 'governance'
   | 'notebook'
   | 'cloud'
+  | 'pro'
+  | 'qbuilder'
 
 export interface TabRecord {
   id: string
@@ -1256,6 +1258,72 @@ export interface McpServerStatus {
   toolCount: number
 }
 
+/** F201-F300: Pro Pure Feature Types */
+export interface TableDataDiffResult {
+  onlyInSource: Record<string, SqlValue>[]
+  onlyInTarget: Record<string, SqlValue>[]
+  modified: { pk: string; source: Record<string, SqlValue>; target: Record<string, SqlValue>; changedCols: string[] }[]
+  syncSql: string[]
+}
+
+export interface DuplicateGroupResult {
+  groups: { keyValue: string; count: number }[]
+  deleteSql: string[]
+}
+
+export interface OrphanRecordResult {
+  orphanCount: number
+  sampleRows: Record<string, SqlValue>[]
+  cleanupSql: string
+}
+
+export interface ReconcileResult {
+  matchedCount: number
+  mismatched: { key: string; leftAmount: number; rightAmount: number; diff: number }[]
+}
+
+export interface NumericBinItem {
+  bucket: string
+  count: number
+  ratioPct: number
+}
+
+export interface AutoIncOverflowItem {
+  table: string
+  column: string
+  dataType: string
+  currentValue: number
+  maxValue: number
+  usedPct: number
+}
+
+export interface DbDataSearchMatch {
+  table: string
+  column: string
+  matchCount: number
+  sampleRows: Record<string, SqlValue>[]
+}
+
+export interface VirtualFkCandidate {
+  sourceTable: string
+  sourceColumn: string
+  targetTable: string
+  targetColumn: string
+  confidence: number
+}
+
+export interface ShortestJoinResult {
+  pathTables: string[]
+  joinSql: string
+}
+
+export interface TableSnapshotDiffResult {
+  snapshotId: string
+  addedRows: number
+  removedRows: number
+  rollbackSql: string[]
+}
+
 export interface DataHarborApi {
   connections: {
     listGroups: () => Promise<ConnectionGroup[]>
@@ -1512,6 +1580,51 @@ export interface DataHarborApi {
     mcpStatus: () => Promise<McpServerStatus>
     toggleMcp: (enable: boolean, port?: number) => Promise<McpServerStatus>
     onSystemLock: (callback: () => void) => () => void
+  }
+  pro: {
+    cloneTable: (connectionId: string, source: TableRef, newTableName: string, copyData: boolean) => Promise<string>
+    truncateTable: (connectionId: string, target: TableRef, resetAutoInc: boolean) => Promise<string>
+    randomSample: (connectionId: string, target: TableRef, sampleSize: number) => Promise<QueryResult>
+    dataDiff: (
+      sourceConnId: string,
+      sourceRef: TableRef,
+      targetConnId: string,
+      targetRef: TableRef,
+      pkColumn: string
+    ) => Promise<TableDataDiffResult>
+    findDuplicates: (connectionId: string, target: TableRef, keyColumns: string[], pkColumn: string) => Promise<DuplicateGroupResult>
+    findOrphans: (
+      connectionId: string,
+      childTarget: TableRef,
+      childFkCol: string,
+      parentTable: string,
+      parentPkCol: string
+    ) => Promise<OrphanRecordResult>
+    cleanWhitespaceSql: (connectionId: string, target: TableRef, column: string) => Promise<string>
+    reconcileTables: (
+      connectionId: string,
+      database: string,
+      leftTable: string,
+      rightTable: string,
+      joinKey: string,
+      leftAmountCol: string,
+      rightAmountCol: string
+    ) => Promise<ReconcileResult>
+    binColumn: (connectionId: string, target: TableRef, column: string, bins: number) => Promise<NumericBinItem[]>
+    clipboardCreateTable: (connectionId: string, database: string, tableName: string, rawText: string) => Promise<{ rowsInserted: number; ddl: string }>
+    exportSqlitePackage: (connectionId: string, database: string, tables: string[]) => Promise<{ filePath: string; tablesExported: number } | null>
+    importHttpApi: (connectionId: string, database: string, tableName: string, url: string) => Promise<{ rowsInserted: number; ddl: string }>
+    scanAutoIncOverflow: (connectionId: string, database: string) => Promise<AutoIncOverflowItem[]>
+    generateUtf8mb4Migration: (connectionId: string, database: string) => Promise<string>
+    listPgExtensions: (connectionId: string, database: string) => Promise<{ name: string; version: string; comment: string }[]>
+    redisPrefixBatch: (connectionId: string, database: string, prefix: string, action: 'preview' | 'delete' | 'ttl', ttlSeconds?: number) => Promise<{ matched: number; sampleKeys: string[] }>
+    redisKeyStats: (connectionId: string, database: string) => Promise<Record<string, number>>
+    searchDbData: (connectionId: string, database: string, keyword: string) => Promise<DbDataSearchMatch[]>
+    inferVirtualFks: (connectionId: string, database: string, schema?: string) => Promise<VirtualFkCandidate[]>
+    findShortestJoinPath: (connectionId: string, database: string, fromTable: string, toTable: string, schema?: string) => Promise<ShortestJoinResult>
+    captureTableSnapshot: (connectionId: string, target: TableRef) => Promise<{ snapshotId: string; rowCount: number }>
+    diffTableSnapshot: (connectionId: string, target: TableRef, snapshotId: string) => Promise<TableSnapshotDiffResult>
+    generateDailyReport: () => Promise<string>
   }
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => () => void
 }

@@ -191,7 +191,32 @@ export const IPC_CHANNELS = {
   NATIVE_APP_PERF: 'native:appPerf',
   NATIVE_MCP_STATUS: 'native:mcpStatus',
   NATIVE_MCP_TOGGLE: 'native:mcpToggle',
-  NATIVE_SYSTEM_LOCK_EVENT: 'native:systemLockEvent'
+  NATIVE_SYSTEM_LOCK_EVENT: 'native:systemLockEvent',
+
+  // Pro Pure Features (F201-F300)
+  PRO_CLONE_TABLE: 'pro:cloneTable',
+  PRO_TRUNCATE_TABLE: 'pro:truncateTable',
+  PRO_RANDOM_SAMPLE: 'pro:randomSample',
+  PRO_DATA_DIFF: 'pro:dataDiff',
+  PRO_FIND_DUPLICATES: 'pro:findDuplicates',
+  PRO_FIND_ORPHANS: 'pro:findOrphans',
+  PRO_CLEAN_WHITESPACE_SQL: 'pro:cleanWhitespaceSql',
+  PRO_RECONCILE_TABLES: 'pro:reconcileTables',
+  PRO_BIN_COLUMN: 'pro:binColumn',
+  PRO_CLIPBOARD_CREATE_TABLE: 'pro:clipboardCreateTable',
+  PRO_EXPORT_SQLITE_PKG: 'pro:exportSqlitePkg',
+  PRO_IMPORT_HTTP_API: 'pro:importHttpApi',
+  PRO_AUTOINC_OVERFLOW: 'pro:autoIncOverflow',
+  PRO_UTF8MB4_MIGRATION: 'pro:utf8mb4Migration',
+  PRO_PG_EXTENSIONS: 'pro:pgExtensions',
+  PRO_REDIS_PREFIX_BATCH: 'pro:redisPrefixBatch',
+  PRO_REDIS_KEY_STATS: 'pro:redisKeyStats',
+  PRO_SEARCH_DB_DATA: 'pro:searchDbData',
+  PRO_INFER_VIRTUAL_FKS: 'pro:inferVirtualFks',
+  PRO_SHORTEST_JOIN_PATH: 'pro:shortestJoinPath',
+  PRO_TABLE_SNAPSHOT_CAPTURE: 'pro:tableSnapshotCapture',
+  PRO_TABLE_SNAPSHOT_DIFF: 'pro:tableSnapshotDiff',
+  PRO_DAILY_REPORT: 'pro:dailyReport'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
