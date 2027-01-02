@@ -3,8 +3,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import tls from 'node:tls'
+import { DB_ENGINE_REGISTRY, DEFAULT_DB_PORTS, getEngineSpec } from '@shared/db-registry'
 import type {
   ConnectionInput,
+  ConnectionMode,
   DangerousSqlCheck,
   DbType,
   DiscoveredSshHost,
@@ -14,42 +16,40 @@ import type {
 } from '@shared/types'
 import { splitSqlStatements } from '../drivers/base'
 
-const DEFAULT_PORTS: Record<DbType, number> = {
-  mysql: 3306,
-  mariadb: 3306,
-  tidb: 4000,
-  postgres: 5432,
-  sqlite: 0,
-  duckdb: 0,
-  redis: 6379,
-  clickhouse: 8123,
-  mongodb: 27017,
-  mssql: 1433,
-  oracle: 1521,
-  elasticsearch: 9200,
-  neo4j: 7687,
-  influxdb: 8086,
-  cassandra: 9042,
-  supabase: 5432,
-  neon: 5432,
-  turso: 0,
-  bigquery: 443,
-  snowflake: 443
+function buildUriSchemeMap(): Record<string, DbType> {
+  const map: Record<string, DbType> = {}
+  // Register from DB_ENGINE_REGISTRY in reverse so primary engines (mysql, postgres, sqlite, redis) win ambiguous schemes
+  for (let i = DB_ENGINE_REGISTRY.length - 1; i >= 0; i--) {
+    const spec = DB_ENGINE_REGISTRY[i]
+    for (const scheme of spec.uriSchemes) {
+      if (scheme !== 'http' && scheme !== 'https') {
+        map[scheme.toLowerCase()] = spec.dbType
+      }
+    }
+    map[spec.dbType.toLowerCase()] = spec.dbType
+  }
+  return map
 }
 
-/** F011: Parse standard database URIs & JDBC URLs into ConnectionInput */
+const URI_SCHEME_MAP = buildUriSchemeMap()
+
+/** F011 + M02: Parse standard database URIs & JDBC URLs for all 68 engines into ConnectionInput */
 export function parseConnectionUri(rawUri: string): Partial<ConnectionInput> {
   const trimmed = rawUri.trim()
   if (!trimmed) throw new Error('Connection URI is empty.')
 
   const normalized = trimmed.replace(/^jdbc:/i, '')
 
-  if (/^(sqlite|file):\/\//i.test(normalized)) {
-    const filePath = decodeURIComponent(normalized.replace(/^(sqlite|file):\/\//i, ''))
+  if (/^(sqlite|sqlite3|file|sqlcipher|duckdb|motherduck|litedb|realm):\/\//i.test(normalized)) {
+    const match = /^([a-z0-9+_-]+):\/\/(.*)$/i.exec(normalized)
+    const proto = (match?.[1] || 'sqlite').toLowerCase()
+    const filePath = decodeURIComponent(match?.[2] || '')
+    const dbType: DbType = URI_SCHEME_MAP[proto] || 'sqlite'
     return {
-      dbType: 'sqlite',
+      dbType,
+      connectionMode: 'file',
       filePath,
-      name: filePath.split(/[\\/]/).pop() || 'SQLite'
+      name: filePath.split(/[\\/]/).pop() || getEngineSpec(dbType).name
     }
   }
 
@@ -61,46 +61,46 @@ export function parseConnectionUri(rawUri: string): Partial<ConnectionInput> {
   }
 
   const proto = parsed.protocol.replace(/:$/, '').toLowerCase()
-  const protoMap: Record<string, DbType> = {
-    mysql: 'mysql',
-    mysql2: 'mysql',
-    mariadb: 'mariadb',
-    tidb: 'tidb',
-    postgres: 'postgres',
-    postgresql: 'postgres',
-    redis: 'redis',
-    rediss: 'redis',
-    clickhouse: 'clickhouse',
-    mongodb: 'mongodb',
-    'mongodb+srv': 'mongodb',
-    mssql: 'mssql',
-    sqlserver: 'mssql',
-    oracle: 'oracle',
-    duckdb: 'duckdb'
-  }
-  const dbType = protoMap[proto]
+  const dbType = URI_SCHEME_MAP[proto]
   if (!dbType) {
     throw new Error(`Unsupported URI protocol: ${proto}`)
   }
 
+  const spec = getEngineSpec(dbType)
   const sslEnabled =
-    proto === 'rediss' ||
+    proto.endsWith('s') && (proto === 'rediss' || proto === 'libsqls' || proto === 'https' || proto === 'neo4j+s' || proto === 'bolt+s' || proto === 'mongodb+srv') ||
     parsed.searchParams.get('ssl') === 'true' ||
     parsed.searchParams.get('sslmode') === 'require' ||
     parsed.searchParams.get('sslmode') === 'verify-full'
 
   const host = parsed.hostname || '127.0.0.1'
-  const port = parsed.port ? Number(parsed.port) : DEFAULT_PORTS[dbType]
+  const port = parsed.port ? Number(parsed.port) : DEFAULT_DB_PORTS[dbType]
   const defaultDb = decodeURIComponent(parsed.pathname.replace(/^\//, ''))
+  const socketPath = parsed.searchParams.get('socketPath') || parsed.searchParams.get('socket') || undefined
+  const extraOptions: Record<string, string> = {}
+  for (const [k, v] of parsed.searchParams.entries()) {
+    if (k !== 'ssl' && k !== 'sslmode' && k !== 'socketPath' && k !== 'socket') {
+      extraOptions[k] = v
+    }
+  }
+
+  let connectionMode: ConnectionMode = 'standard'
+  if (socketPath) connectionMode = 'socket'
+  else if (spec.protocolFamily === 'http_rest' || proto === 'libsql') connectionMode = 'http'
+  else if (proto === 'mongodb+srv') connectionMode = 'uri'
 
   return {
     name: `${host}${defaultDb ? `/${defaultDb}` : ''}`,
     dbType,
+    connectionMode,
     host,
     port,
     username: decodeURIComponent(parsed.username || ''),
     password: decodeURIComponent(parsed.password || ''),
     defaultDb,
+    socketPath,
+    httpEndpoint: connectionMode === 'http' ? `${sslEnabled ? 'https' : 'http'}://${host}${port ? `:${port}` : ''}` : undefined,
+    extraOptions: Object.keys(extraOptions).length > 0 ? extraOptions : undefined,
     sslConfig: sslEnabled ? { enabled: true, rejectUnauthorized: false } : undefined
   }
 }

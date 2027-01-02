@@ -1,3 +1,4 @@
+import { getEngineSpec } from '@shared/db-registry'
 import type {
   CellMutation,
   ConnectionConfig,
@@ -51,7 +52,8 @@ export interface DbDriver {
 }
 
 export function quoteIdent(name: string, dialect: DbType): string {
-  if (dialect === 'mysql' || dialect === 'mariadb' || dialect === 'tidb' || dialect === 'clickhouse') {
+  const family = getEngineSpec(dialect).protocolFamily
+  if (family === 'mysql' || family === 'clickhouse' || dialect === 'bigquery') {
     return `\`${name.replace(/`/g, '``')}\``
   }
   if (dialect === 'mssql') {
@@ -61,14 +63,12 @@ export function quoteIdent(name: string, dialect: DbType): string {
 }
 
 export function qualifyTable(ref: TableRef, dialect: DbType): string {
-  if (dialect === 'postgres' || dialect === 'mssql' || dialect === 'oracle') {
+  const family = getEngineSpec(dialect).protocolFamily
+  if (family === 'postgres' || dialect === 'mssql' || dialect === 'oracle' || dialect === 'dameng' || dialect === 'db2' || dialect === 'hana') {
     const schema = ref.schema || (dialect === 'mssql' ? 'dbo' : 'public')
     return `${quoteIdent(schema, dialect)}.${quoteIdent(ref.table, dialect)}`
   }
-  if (
-    (dialect === 'mysql' || dialect === 'mariadb' || dialect === 'tidb' || dialect === 'clickhouse') &&
-    ref.database
-  ) {
+  if ((family === 'mysql' || family === 'clickhouse') && ref.database) {
     return `${quoteIdent(ref.database, dialect)}.${quoteIdent(ref.table, dialect)}`
   }
   return quoteIdent(ref.table, dialect)

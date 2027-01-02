@@ -60,13 +60,28 @@ export class PostgresDriver implements DbDriver {
           rejectUnauthorized: config.sslConfig.rejectUnauthorized ?? true,
           ca: config.sslConfig.ca || undefined,
           cert: config.sslConfig.cert || undefined,
-          key: config.sslConfig.key || undefined
+          key: secret?.clientKeyPem || config.sslConfig.key || undefined
         }
       : undefined
 
+    let host = config.connectionMode === 'socket' && config.socketPath ? config.socketPath : config.host || '127.0.0.1'
+    let port = config.port || 5432
+    if (config.connectionMode === 'cluster' && config.clusterNodes) {
+      const first = config.clusterNodes.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)[0]
+      if (first) {
+        const idx = first.lastIndexOf(':')
+        if (idx > 0 && Number.isFinite(Number(first.slice(idx + 1)))) {
+          host = first.slice(0, idx)
+          port = Number(first.slice(idx + 1))
+        } else {
+          host = first
+        }
+      }
+    }
+
     this.pool = new Pool({
-      host: config.host || '127.0.0.1',
-      port: config.port || 5432,
+      host,
+      port,
       user: config.username || 'postgres',
       password: secret?.password ?? '',
       database: config.defaultDb || 'postgres',

@@ -1,14 +1,17 @@
 import Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
+import { DEFAULT_DB_PORTS } from '@shared/db-registry'
 import type {
   AiConfig,
   AiConfigInput,
   AppSettings,
   AuditLogEntry,
+  AuthMode,
   BusinessMetricTerm,
   ConnectionConfig,
   ConnectionGroup,
   ConnectionInput,
+  ConnectionMode,
   ConnectionSecret,
   DashboardConfig,
   DataQualityRule,
@@ -70,39 +73,22 @@ const DEFAULT_AI_CONFIG: {
   previewPromptBeforeSend: false
 }
 
-const DEFAULT_PORTS: Record<DbType, number> = {
-  mysql: 3306,
-  mariadb: 3306,
-  tidb: 4000,
-  postgres: 5432,
-  sqlite: 0,
-  duckdb: 0,
-  redis: 6379,
-  clickhouse: 8123,
-  mongodb: 27017,
-  mssql: 1433,
-  oracle: 1521,
-  elasticsearch: 9200,
-  neo4j: 7687,
-  influxdb: 8086,
-  cassandra: 9042,
-  supabase: 5432,
-  neon: 5432,
-  turso: 0,
-  bigquery: 443,
-  snowflake: 443
-}
-
 interface RawConnectionRow {
   id: string
   group_id: string | null
   name: string
   db_type: string
+  connection_mode?: string | null
+  auth_mode?: string | null
   host: string
   port: number
   username: string
   default_db: string
   file_path: string
+  socket_path?: string | null
+  http_endpoint?: string | null
+  cluster_nodes?: string | null
+  extra_options_json?: string | null
   env_tag: string
   color: string
   read_only: number
@@ -115,6 +101,9 @@ interface RawConnectionRow {
   encrypted_ssh_passphrase: string | null
   encrypted_proxy_password?: string | null
   encrypted_iam_secret?: string | null
+  encrypted_api_token?: string | null
+  encrypted_sa_json?: string | null
+  encrypted_client_key?: string | null
   created_at: number
   updated_at: number
 }
@@ -285,6 +274,15 @@ export class LocalStore {
       'ALTER TABLE connections ADD COLUMN iam_config_json TEXT',
       'ALTER TABLE connections ADD COLUMN encrypted_proxy_password TEXT',
       'ALTER TABLE connections ADD COLUMN encrypted_iam_secret TEXT',
+      'ALTER TABLE connections ADD COLUMN connection_mode TEXT',
+      'ALTER TABLE connections ADD COLUMN auth_mode TEXT',
+      'ALTER TABLE connections ADD COLUMN socket_path TEXT',
+      'ALTER TABLE connections ADD COLUMN http_endpoint TEXT',
+      'ALTER TABLE connections ADD COLUMN cluster_nodes TEXT',
+      'ALTER TABLE connections ADD COLUMN extra_options_json TEXT',
+      'ALTER TABLE connections ADD COLUMN encrypted_api_token TEXT',
+      'ALTER TABLE connections ADD COLUMN encrypted_sa_json TEXT',
+      'ALTER TABLE connections ADD COLUMN encrypted_client_key TEXT',
       'ALTER TABLE audit_logs ADD COLUMN audit_hash TEXT'
     ]
     for (const ddl of extraCols) {
@@ -442,11 +440,17 @@ export class LocalStore {
       groupId: row.group_id,
       name: row.name,
       dbType: row.db_type as DbType,
+      connectionMode: (row.connection_mode as ConnectionMode) || undefined,
+      authMode: (row.auth_mode as AuthMode) || undefined,
       host: row.host,
       port: row.port,
       username: row.username,
       defaultDb: row.default_db,
       filePath: row.file_path,
+      socketPath: row.socket_path || undefined,
+      httpEndpoint: row.http_endpoint || undefined,
+      clusterNodes: row.cluster_nodes || undefined,
+      extraOptions: safeJsonParse<Record<string, string>>(row.extra_options_json ?? null),
       envTag: row.env_tag as EnvTag,
       color: row.color,
       readOnly: row.read_only === 1,
@@ -456,6 +460,7 @@ export class LocalStore {
       iamConfig: safeJsonParse<IamAuthConfig>(row.iam_config_json ?? null),
       hasPassword: Boolean(row.encrypted_password),
       hasSshSecret: Boolean(row.encrypted_ssh_password || row.encrypted_ssh_passphrase),
+      hasApiToken: Boolean(row.encrypted_api_token || row.encrypted_sa_json),
       createdAt: row.created_at,
       updatedAt: row.updated_at
     }
@@ -478,7 +483,7 @@ export class LocalStore {
   getConnectionSecret(id: string): ConnectionSecret {
     const row = this.db
       .prepare(
-        'SELECT encrypted_password, encrypted_ssh_password, encrypted_ssh_passphrase, encrypted_proxy_password, encrypted_iam_secret FROM connections WHERE id = ?'
+        'SELECT encrypted_password, encrypted_ssh_password, encrypted_ssh_passphrase, encrypted_proxy_password, encrypted_iam_secret, encrypted_api_token, encrypted_sa_json, encrypted_client_key FROM connections WHERE id = ?'
       )
       .get(id) as
       | {
@@ -487,6 +492,9 @@ export class LocalStore {
           encrypted_ssh_passphrase: string | null
           encrypted_proxy_password: string | null
           encrypted_iam_secret: string | null
+          encrypted_api_token: string | null
+          encrypted_sa_json: string | null
+          encrypted_client_key: string | null
         }
       | undefined
     if (!row) return {}
@@ -503,7 +511,10 @@ export class LocalStore {
         : undefined,
       iamSecretKey: row.encrypted_iam_secret
         ? this.vault.decrypt(row.encrypted_iam_secret)
-        : undefined
+        : undefined,
+      apiToken: row.encrypted_api_token ? this.vault.decrypt(row.encrypted_api_token) : undefined,
+      serviceAccountJson: row.encrypted_sa_json ? this.vault.decrypt(row.encrypted_sa_json) : undefined,
+      clientKeyPem: row.encrypted_client_key ? this.vault.decrypt(row.encrypted_client_key) : undefined
     }
   }
 
@@ -516,7 +527,7 @@ export class LocalStore {
           | undefined)
       : undefined
 
-    const defaultPort = DEFAULT_PORTS[input.dbType] ?? 0
+    const defaultPort = DEFAULT_DB_PORTS[input.dbType] ?? 0
     const keepSecrets = Boolean(input.keepExistingSecrets && existing)
 
     const encPassword =
@@ -556,6 +567,27 @@ export class LocalStore {
           ? existing?.encrypted_iam_secret ?? null
           : existing?.encrypted_iam_secret ?? null
 
+    const encApiToken =
+      input.apiToken !== undefined && input.apiToken !== ''
+        ? this.vault.encrypt(input.apiToken)
+        : keepSecrets
+          ? existing?.encrypted_api_token ?? null
+          : existing?.encrypted_api_token ?? null
+
+    const encSaJson =
+      input.serviceAccountJson !== undefined && input.serviceAccountJson !== ''
+        ? this.vault.encrypt(input.serviceAccountJson)
+        : keepSecrets
+          ? existing?.encrypted_sa_json ?? null
+          : existing?.encrypted_sa_json ?? null
+
+    const encClientKey =
+      input.clientKeyPem !== undefined && input.clientKeyPem !== ''
+        ? this.vault.encrypt(input.clientKeyPem)
+        : keepSecrets
+          ? existing?.encrypted_client_key ?? null
+          : existing?.encrypted_client_key ?? null
+
     const envTag: EnvTag = input.envTag ?? 'local'
     const defaultColor =
       envTag === 'prod'
@@ -573,11 +605,17 @@ export class LocalStore {
             group_id = ?,
             name = ?,
             db_type = ?,
+            connection_mode = ?,
+            auth_mode = ?,
             host = ?,
             port = ?,
             username = ?,
             default_db = ?,
             file_path = ?,
+            socket_path = ?,
+            http_endpoint = ?,
+            cluster_nodes = ?,
+            extra_options_json = ?,
             env_tag = ?,
             color = ?,
             read_only = ?,
@@ -590,6 +628,9 @@ export class LocalStore {
             encrypted_ssh_passphrase = ?,
             encrypted_proxy_password = ?,
             encrypted_iam_secret = ?,
+            encrypted_api_token = ?,
+            encrypted_sa_json = ?,
+            encrypted_client_key = ?,
             updated_at = ?
           WHERE id = ?
         `)
@@ -597,11 +638,17 @@ export class LocalStore {
           input.groupId ?? null,
           input.name.trim(),
           input.dbType,
+          input.connectionMode ?? null,
+          input.authMode ?? null,
           input.host ?? '',
           input.port ?? defaultPort,
           input.username ?? '',
           input.defaultDb ?? '',
           input.filePath ?? '',
+          input.socketPath ?? null,
+          input.httpEndpoint ?? null,
+          input.clusterNodes ?? null,
+          input.extraOptions ? JSON.stringify(input.extraOptions) : null,
           envTag,
           input.color ?? defaultColor,
           input.readOnly ? 1 : 0,
@@ -614,6 +661,9 @@ export class LocalStore {
           encSshPassphrase,
           encProxyPassword,
           encIamSecret,
+          encApiToken,
+          encSaJson,
+          encClientKey,
           now,
           id
         )
@@ -621,24 +671,33 @@ export class LocalStore {
       this.db
         .prepare(`
           INSERT INTO connections (
-            id, group_id, name, db_type, host, port, username, default_db, file_path,
+            id, group_id, name, db_type, connection_mode, auth_mode,
+            host, port, username, default_db, file_path,
+            socket_path, http_endpoint, cluster_nodes, extra_options_json,
             env_tag, color, read_only, ssl_config_json, ssh_config_json,
             proxy_config_json, iam_config_json,
             encrypted_password, encrypted_ssh_password, encrypted_ssh_passphrase,
             encrypted_proxy_password, encrypted_iam_secret,
+            encrypted_api_token, encrypted_sa_json, encrypted_client_key,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           id,
           input.groupId ?? null,
           input.name.trim(),
           input.dbType,
+          input.connectionMode ?? null,
+          input.authMode ?? null,
           input.host ?? '',
           input.port ?? defaultPort,
           input.username ?? '',
           input.defaultDb ?? '',
           input.filePath ?? '',
+          input.socketPath ?? null,
+          input.httpEndpoint ?? null,
+          input.clusterNodes ?? null,
+          input.extraOptions ? JSON.stringify(input.extraOptions) : null,
           envTag,
           input.color ?? defaultColor,
           input.readOnly ? 1 : 0,
@@ -651,6 +710,9 @@ export class LocalStore {
           encSshPassphrase,
           encProxyPassword,
           encIamSecret,
+          encApiToken,
+          encSaJson,
+          encClientKey,
           now,
           now
         )

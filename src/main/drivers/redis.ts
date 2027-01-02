@@ -175,21 +175,38 @@ export class RedisDriver implements DbDriver {
   async connect(config: ConnectionConfig, secret?: ConnectionSecret): Promise<void> {
     await this.disconnect()
     this.config = config
-    const host = config.host || '127.0.0.1'
-    const port = config.port || 6379
+    let host = config.host || '127.0.0.1'
+    let port = config.port || 6379
+    if (config.connectionMode === 'cluster' && config.clusterNodes) {
+      const first = config.clusterNodes.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)[0]
+      if (first) {
+        const idx = first.lastIndexOf(':')
+        if (idx > 0 && Number.isFinite(Number(first.slice(idx + 1)))) {
+          host = first.slice(0, idx)
+          port = Number(first.slice(idx + 1))
+        } else {
+          host = first
+        }
+      }
+    }
+    const useSocket = config.connectionMode === 'socket' && Boolean(config.socketPath)
     this.socket = await new Promise<net.Socket | tls.TLSSocket>((resolve, reject) => {
       const onError = (err: Error): void => reject(err)
-      const sock = config.sslConfig?.enabled
-        ? tls.connect({
-            host,
-            port,
-            rejectUnauthorized: config.sslConfig.rejectUnauthorized ?? false,
-            ca: config.sslConfig.ca || undefined
-          })
-        : net.connect({ host, port })
+      const sock = useSocket
+        ? net.connect({ path: config.socketPath! })
+        : config.sslConfig?.enabled
+          ? tls.connect({
+              host,
+              port,
+              rejectUnauthorized: config.sslConfig.rejectUnauthorized ?? false,
+              ca: config.sslConfig.ca || undefined,
+              cert: config.sslConfig.cert || undefined,
+              key: secret?.clientKeyPem || config.sslConfig.key || undefined
+            })
+          : net.connect({ host, port })
       sock.setTimeout(15000)
       sock.once('error', onError)
-      sock.once(config.sslConfig?.enabled ? 'secureConnect' : 'connect', () => {
+      sock.once(!useSocket && config.sslConfig?.enabled ? 'secureConnect' : 'connect', () => {
         sock.off('error', onError)
         sock.setTimeout(0)
         resolve(sock)

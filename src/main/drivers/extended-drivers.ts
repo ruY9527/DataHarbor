@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, extname } from 'node:path'
 import Database from 'better-sqlite3'
+import { getEngineSpec } from '@shared/db-registry'
 import type {
   CellMutation,
   ConnectionConfig,
@@ -202,8 +203,20 @@ export class DuckDbDriver implements DbDriver {
   }
 }
 
+const EXTERNAL_PACKAGE_HINTS: Partial<Record<DbType, string>> = {
+  mongodb: 'mongodb',
+  mssql: 'mssql',
+  oracle: 'oracledb',
+  db2: 'ibm_db',
+  hana: '@sap/hana-client',
+  firebird: 'node-firebird',
+  dameng: 'dmdb',
+  cassandra: 'cassandra-driver',
+  scylladb: 'cassandra-driver'
+}
+
 /**
- * F002 / F003 / F006: Optional external package drivers (MongoDB, SQL Server, Oracle).
+ * Optional external package drivers (MongoDB, SQL Server, Oracle, DB2, SAP HANA, Firebird, Dameng, Cassandra, ScyllaDB).
  * Uses dynamic runtime package resolution if installed in the environment, while providing
  * full capability declarations, dialect DDL/mutation generation, and clear setup diagnostics.
  */
@@ -213,23 +226,31 @@ export class ExternalPackageDriver implements DbDriver {
   private readonly label: string
   private config: ConnectionConfig | null = null
 
-  constructor(type: 'mongodb' | 'mssql' | 'oracle') {
+  constructor(type: DbType) {
     this.type = type
-    this.pkgName = type === 'mongodb' ? 'mongodb' : type === 'mssql' ? 'mssql' : 'oracledb'
-    this.label = type === 'mongodb' ? 'MongoDB' : type === 'mssql' ? 'SQL Server (MSSQL)' : 'Oracle Database'
+    this.pkgName = EXTERNAL_PACKAGE_HINTS[type] || type
+    this.label = getEngineSpec(type).name
   }
 
   capabilities(): DriverCapabilities {
+    const isDoc = this.type === 'mongodb'
+    const isWideCol = this.type === 'cassandra' || this.type === 'scylladb'
+    const hasSchemas =
+      this.type === 'mssql' ||
+      this.type === 'oracle' ||
+      this.type === 'db2' ||
+      this.type === 'hana' ||
+      this.type === 'dameng'
     return {
-      hasSchemas: this.type === 'mssql' || this.type === 'oracle',
-      supportsTransactions: this.type !== 'mongodb',
+      hasSchemas,
+      supportsTransactions: !isDoc && !isWideCol,
       supportsCancelQuery: false,
       supportsExplainJson: true,
-      supportsViews: this.type !== 'mongodb',
-      supportsRoutines: this.type !== 'mongodb',
-      supportsTriggers: this.type !== 'mongodb',
-      supportsSequences: this.type === 'oracle' || this.type === 'mssql',
-      isDocument: this.type === 'mongodb',
+      supportsViews: !isDoc && !isWideCol,
+      supportsRoutines: !isDoc && !isWideCol,
+      supportsTriggers: !isDoc && !isWideCol,
+      supportsSequences: hasSchemas,
+      isDocument: isDoc,
       isKeyValue: false,
       supportsStreamingCursor: true
     }

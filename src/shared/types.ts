@@ -1,24 +1,84 @@
 export type DbType =
+  // 1. Relational & Enterprise / Domestic (14)
   | 'mysql'
-  | 'sqlite'
-  | 'postgres'
-  | 'redis'
-  | 'mongodb'
-  | 'mssql'
-  | 'clickhouse'
-  | 'duckdb'
-  | 'oracle'
   | 'mariadb'
+  | 'postgres'
+  | 'mssql'
+  | 'oracle'
+  | 'db2'
+  | 'hana'
+  | 'firebird'
+  | 'dameng'
+  | 'kingbase'
+  | 'opengauss'
+  | 'gaussdb'
+  | 'oceanbase'
+  | 'polardb'
+  // 2. Distributed NewSQL & Serverless (12)
   | 'tidb'
-  | 'elasticsearch'
-  | 'neo4j'
-  | 'influxdb'
-  | 'cassandra'
+  | 'cockroachdb'
+  | 'yugabytedb'
+  | 'vitess'
+  | 'planetscale'
   | 'supabase'
   | 'neon'
+  | 'alloydb'
+  | 'aurora_mysql'
+  | 'aurora_pg'
+  | 'citus'
+  | 'dolt'
+  // 3. Embedded & Edge (7)
+  | 'sqlite'
+  | 'sqlcipher'
+  | 'duckdb'
   | 'turso'
+  | 'cloudflare_d1'
+  | 'rqlite'
+  | 'spatialite'
+  // 4. Analytical & Data Warehouses (10)
+  | 'clickhouse'
+  | 'starrocks'
+  | 'doris'
+  | 'singlestore'
+  | 'greenplum'
+  | 'redshift'
+  | 'trino'
+  | 'presto'
   | 'bigquery'
   | 'snowflake'
+  // 5. Key-Value & Memory Cache (6)
+  | 'redis'
+  | 'valkey'
+  | 'dragonfly'
+  | 'keydb'
+  | 'upstash_redis'
+  | 'memcached'
+  // 6. Document & Wide-Column NoSQL (5)
+  | 'mongodb'
+  | 'couchdb'
+  | 'cassandra'
+  | 'scylladb'
+  | 'dynamodb'
+  // 7. Full-Text Search (3)
+  | 'elasticsearch'
+  | 'opensearch'
+  | 'meilisearch'
+  // 8. Time-Series & Streaming (5)
+  | 'timescaledb'
+  | 'questdb'
+  | 'influxdb'
+  | 'tdengine'
+  | 'risingwave'
+  // 9. Graph & AI Vector (6)
+  | 'neo4j'
+  | 'surrealdb'
+  | 'qdrant'
+  | 'milvus'
+  | 'chromadb'
+  | 'weaviate'
+
+export type ConnectionMode = 'standard' | 'uri' | 'socket' | 'file' | 'http' | 'cluster' | 'pooler'
+export type AuthMode = 'password' | 'token' | 'apikey' | 'iam_aws' | 'gcp_sa' | 'mtls' | 'kerberos' | 'ntlm' | 'acl' | 'none'
 
 export type EnvTag = 'local' | 'dev' | 'staging' | 'prod'
 
@@ -115,8 +175,15 @@ export interface ConnectionConfig {
   sshConfig?: SshConfig
   proxyConfig?: ProxyConfig
   iamConfig?: IamAuthConfig
+  connectionMode?: ConnectionMode
+  authMode?: AuthMode
+  socketPath?: string
+  httpEndpoint?: string
+  clusterNodes?: string
+  extraOptions?: Record<string, string>
   hasPassword?: boolean
   hasSshSecret?: boolean
+  hasApiToken?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -138,11 +205,20 @@ export interface ConnectionInput {
   sshConfig?: SshConfig
   proxyConfig?: ProxyConfig
   iamConfig?: IamAuthConfig
+  connectionMode?: ConnectionMode
+  authMode?: AuthMode
+  socketPath?: string
+  httpEndpoint?: string
+  clusterNodes?: string
+  extraOptions?: Record<string, string>
   password?: string
   sshPassword?: string
   sshPassphrase?: string
   proxyPassword?: string
   iamSecretKey?: string
+  apiToken?: string
+  serviceAccountJson?: string
+  clientKeyPem?: string
   keepExistingSecrets?: boolean
 }
 
@@ -152,6 +228,9 @@ export interface ConnectionSecret {
   sshPassphrase?: string
   proxyPassword?: string
   iamSecretKey?: string
+  apiToken?: string
+  serviceAccountJson?: string
+  clientKeyPem?: string
 }
 
 export interface ConnectionStatusInfo {

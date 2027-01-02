@@ -17,7 +17,21 @@ import {
   ArrowLeft,
   ChevronRight
 } from 'lucide-react'
-import type { ConnectionInput, DbType, DiscoveredSshHost, EnvTag } from '@shared/types'
+import {
+  DB_ENGINE_REGISTRY,
+  ENGINE_CATEGORIES,
+  getEngineSpec,
+  type DbEngineSpec,
+  type EngineCategory
+} from '@shared/db-registry'
+import type {
+  AuthMode,
+  ConnectionInput,
+  ConnectionMode,
+  DbType,
+  DiscoveredSshHost,
+  EnvTag
+} from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
 
 const ENV_COLORS: Record<EnvTag, string> = {
@@ -27,244 +41,28 @@ const ENV_COLORS: Record<EnvTag, string> = {
   prod: '#ef4444'
 }
 
-type EngineCategory = 'All' | 'Relational' | 'Embedded' | 'NoSQL' | 'Analytical'
-
-interface EngineCatalogItem {
-  id: string
-  dbType?: DbType
-  name: string
-  subtitle: string
-  category: Exclude<EngineCategory, 'All'>
-  accent: string
-  defaultPort?: number
-  defaultUser?: string
-  available: boolean
+const MODE_LABELS: Record<ConnectionMode, string> = {
+  standard: 'Standard TCP',
+  uri: 'Connection URI',
+  socket: 'Unix Socket / Pipe',
+  file: 'Local File / Memory',
+  http: 'HTTP / REST API',
+  cluster: 'Cluster / Sentinel',
+  pooler: 'Serverless Pooler'
 }
 
-const ENGINE_CATEGORIES: EngineCategory[] = ['All', 'Relational', 'Embedded', 'NoSQL', 'Analytical']
-
-const ENGINE_CATALOG: EngineCatalogItem[] = [
-  {
-    id: 'mysql',
-    dbType: 'mysql',
-    name: 'MySQL',
-    subtitle: 'MySQL / MariaDB · 3306',
-    category: 'Relational',
-    accent: '#0ea5e9',
-    defaultPort: 3306,
-    defaultUser: 'root',
-    available: true
-  },
-  {
-    id: 'postgres',
-    dbType: 'postgres',
-    name: 'PostgreSQL',
-    subtitle: 'Schema-aware · 5432',
-    category: 'Relational',
-    accent: '#6366f1',
-    defaultPort: 5432,
-    defaultUser: 'postgres',
-    available: true
-  },
-  {
-    id: 'sqlite',
-    dbType: 'sqlite',
-    name: 'SQLite',
-    subtitle: 'Local file · Embedded',
-    category: 'Embedded',
-    accent: '#10b981',
-    defaultPort: 0,
-    defaultUser: '',
-    available: true
-  },
-  {
-    id: 'mariadb',
-    dbType: 'mariadb',
-    name: 'MariaDB',
-    subtitle: 'Relational · 3306',
-    category: 'Relational',
-    accent: '#06b6d4',
-    defaultPort: 3306,
-    defaultUser: 'root',
-    available: true
-  },
-  {
-    id: 'sqlserver',
-    dbType: 'mssql',
-    name: 'SQL Server',
-    subtitle: 'Microsoft TDS · 1433',
-    category: 'Relational',
-    accent: '#ef4444',
-    defaultPort: 1433,
-    defaultUser: 'sa',
-    available: true
-  },
-  {
-    id: 'oracle',
-    dbType: 'oracle',
-    name: 'Oracle',
-    subtitle: 'Enterprise OCI · 1521',
-    category: 'Relational',
-    accent: '#f97316',
-    defaultPort: 1521,
-    defaultUser: 'system',
-    available: true
-  },
-  {
-    id: 'duckdb',
-    dbType: 'duckdb',
-    name: 'DuckDB',
-    subtitle: 'In-process OLAP · CSV/JSON',
-    category: 'Embedded',
-    accent: '#eab308',
-    defaultPort: 0,
-    defaultUser: '',
-    available: true
-  },
-  {
-    id: 'redis',
-    dbType: 'redis',
-    name: 'Redis',
-    subtitle: 'In-memory KV · 6379',
-    category: 'NoSQL',
-    accent: '#e11d48',
-    defaultPort: 6379,
-    defaultUser: '',
-    available: true
-  },
-  {
-    id: 'mongodb',
-    dbType: 'mongodb',
-    name: 'MongoDB',
-    subtitle: 'Document store · 27017',
-    category: 'NoSQL',
-    accent: '#22c55e',
-    defaultPort: 27017,
-    defaultUser: '',
-    available: true
-  },
-  {
-    id: 'clickhouse',
-    dbType: 'clickhouse',
-    name: 'ClickHouse',
-    subtitle: 'Columnar OLAP · 8123',
-    category: 'Analytical',
-    accent: '#f59e0b',
-    defaultPort: 8123,
-    defaultUser: 'default',
-    available: true
-  },
-  {
-    id: 'tidb',
-    dbType: 'tidb',
-    name: 'TiDB',
-    subtitle: 'Distributed SQL · 4000',
-    category: 'Relational',
-    accent: '#ec4899',
-    defaultPort: 4000,
-    defaultUser: 'root',
-    available: true
-  },
-  {
-    id: 'elasticsearch',
-    dbType: 'elasticsearch',
-    name: 'Elasticsearch',
-    subtitle: 'Search & DSL · 9200',
-    category: 'NoSQL',
-    accent: '#14b8a6',
-    defaultPort: 9200,
-    defaultUser: 'elastic',
-    available: true
-  },
-  {
-    id: 'supabase',
-    dbType: 'supabase',
-    name: 'Supabase',
-    subtitle: 'Serverless PG · 5432',
-    category: 'Relational',
-    accent: '#10b981',
-    defaultPort: 5432,
-    defaultUser: 'postgres',
-    available: true
-  },
-  {
-    id: 'neon',
-    dbType: 'neon',
-    name: 'Neon',
-    subtitle: 'Serverless Branch PG · 5432',
-    category: 'Relational',
-    accent: '#22c55e',
-    defaultPort: 5432,
-    defaultUser: 'neondb_owner',
-    available: true
-  },
-  {
-    id: 'turso',
-    dbType: 'turso',
-    name: 'Turso / LibSQL',
-    subtitle: 'Edge SQLite',
-    category: 'Embedded',
-    accent: '#06b6d4',
-    defaultPort: 0,
-    defaultUser: '',
-    available: true
-  },
-  {
-    id: 'neo4j',
-    dbType: 'neo4j',
-    name: 'Neo4j',
-    subtitle: 'Graph Cypher · 7687',
-    category: 'NoSQL',
-    accent: '#3b82f6',
-    defaultPort: 7687,
-    defaultUser: 'neo4j',
-    available: true
-  },
-  {
-    id: 'influxdb',
-    dbType: 'influxdb',
-    name: 'InfluxDB',
-    subtitle: 'Time Series · 8086',
-    category: 'Analytical',
-    accent: '#8b5cf6',
-    defaultPort: 8086,
-    defaultUser: 'admin',
-    available: true
-  },
-  {
-    id: 'cassandra',
-    dbType: 'cassandra',
-    name: 'Cassandra',
-    subtitle: 'Wide-Column CQL · 9042',
-    category: 'NoSQL',
-    accent: '#6366f1',
-    defaultPort: 9042,
-    defaultUser: 'cassandra',
-    available: true
-  },
-  {
-    id: 'bigquery',
-    dbType: 'bigquery',
-    name: 'BigQuery',
-    subtitle: 'Cloud Data Warehouse',
-    category: 'Analytical',
-    accent: '#2563eb',
-    defaultPort: 443,
-    defaultUser: '',
-    available: true
-  },
-  {
-    id: 'snowflake',
-    dbType: 'snowflake',
-    name: 'Snowflake',
-    subtitle: 'Cloud Data Warehouse',
-    category: 'Analytical',
-    accent: '#38bdf8',
-    defaultPort: 443,
-    defaultUser: '',
-    available: true
-  }
-]
+const AUTH_LABELS: Record<AuthMode, string> = {
+  password: 'Username & Password',
+  token: 'Bearer / Auth Token',
+  apikey: 'API Key',
+  iam_aws: 'AWS IAM Auth',
+  gcp_sa: 'GCP Service Account JSON',
+  mtls: 'mTLS Client Certificate',
+  kerberos: 'Kerberos / GSSAPI',
+  ntlm: 'Windows NTLM / AD',
+  acl: 'Redis ACL (User + Pass)',
+  none: 'No Authentication'
+}
 
 type ModalStep = 'select' | 'configure'
 type ConfigTab = 'general' | 'ssl' | 'ssh' | 'advanced'
@@ -281,6 +79,23 @@ export const ConnectionModal: React.FC = () => {
 
   const [name, setName] = useState(existing?.name ?? '')
   const [dbType, setDbType] = useState<DbType>(existing?.dbType ?? 'mysql')
+  const [connectionMode, setConnectionMode] = useState<ConnectionMode>(
+    existing?.connectionMode ?? getEngineSpec(existing?.dbType ?? 'mysql').supportedModes[0]
+  )
+  const [authMode, setAuthMode] = useState<AuthMode>(
+    existing?.authMode ?? getEngineSpec(existing?.dbType ?? 'mysql').supportedAuth[0]
+  )
+  const [uriInput, setUriInput] = useState('')
+  const [uriError, setUriError] = useState<string | null>(null)
+  const [socketPath, setSocketPath] = useState(existing?.socketPath ?? '')
+  const [httpEndpoint, setHttpEndpoint] = useState(existing?.httpEndpoint ?? '')
+  const [clusterNodes, setClusterNodes] = useState(existing?.clusterNodes ?? '')
+  const [extraOptions, setExtraOptions] = useState<Record<string, string>>(existing?.extraOptions ?? {})
+  const [apiToken, setApiToken] = useState('')
+  const [serviceAccountJson, setServiceAccountJson] = useState('')
+  const [sslCa, setSslCa] = useState(existing?.sslConfig?.ca ?? '')
+  const [sslCert, setSslCert] = useState(existing?.sslConfig?.cert ?? '')
+  const [clientKeyPem, setClientKeyPem] = useState('')
   const [groupId, setGroupId] = useState<string>(existing?.groupId ?? '')
   const [host, setHost] = useState(existing?.host ?? '127.0.0.1')
   const [port, setPort] = useState<number>(existing?.port || 3306)
@@ -327,22 +142,30 @@ export const ConnectionModal: React.FC = () => {
   useEffect(() => {
     if (modal !== 'connection') return
     const initType: DbType = editingConnection?.dbType ?? 'mysql'
+    const spec = getEngineSpec(initType)
     setStep(editingConnection ? 'configure' : 'select')
     setEngineSearch('')
     setEngineCategory('All')
     setConfigTab('general')
     setName(editingConnection?.name ?? '')
     setDbType(initType)
+    setConnectionMode(editingConnection?.connectionMode ?? spec.supportedModes[0])
+    setAuthMode(editingConnection?.authMode ?? spec.supportedAuth[0])
+    setUriInput('')
+    setUriError(null)
+    setSocketPath(editingConnection?.socketPath ?? '')
+    setHttpEndpoint(editingConnection?.httpEndpoint ?? '')
+    setClusterNodes(editingConnection?.clusterNodes ?? '')
+    setExtraOptions(editingConnection?.extraOptions ?? {})
+    setApiToken('')
+    setServiceAccountJson('')
+    setSslCa(editingConnection?.sslConfig?.ca ?? '')
+    setSslCert(editingConnection?.sslConfig?.cert ?? '')
+    setClientKeyPem('')
     setGroupId(editingConnection?.groupId ?? '')
     setHost(editingConnection?.host ?? '127.0.0.1')
-    setPort(
-      editingConnection?.port ||
-        (ENGINE_CATALOG.find((e) => e.dbType === initType)?.defaultPort ?? 0)
-    )
-    setUsername(
-      editingConnection?.username ??
-        (ENGINE_CATALOG.find((e) => e.dbType === initType)?.defaultUser ?? '')
-    )
+    setPort(editingConnection?.port || spec.defaultPort || 0)
+    setUsername(editingConnection?.username ?? spec.defaultUser ?? '')
     setPassword('')
     setDefaultDb(editingConnection?.defaultDb ?? '')
     setFilePath(editingConnection?.filePath ?? '')
@@ -375,33 +198,64 @@ export const ConnectionModal: React.FC = () => {
 
   const filteredEngines = useMemo(() => {
     const q = engineSearch.trim().toLowerCase()
-    return ENGINE_CATALOG.filter((e) => {
+    return DB_ENGINE_REGISTRY.filter((e) => {
       if (engineCategory !== 'All' && e.category !== engineCategory) return false
       if (!q) return true
       return (
         e.name.toLowerCase().includes(q) ||
+        e.dbType.toLowerCase().includes(q) ||
         e.subtitle.toLowerCase().includes(q) ||
-        e.category.toLowerCase().includes(q)
+        e.category.toLowerCase().includes(q) ||
+        e.protocolFamily.toLowerCase().includes(q)
       )
     })
   }, [engineSearch, engineCategory])
 
   if (modal !== 'connection') return null
 
-  const activeEngine = ENGINE_CATALOG.find((e) => e.dbType === dbType) ?? ENGINE_CATALOG[0]
+  const activeEngine = getEngineSpec(dbType)
 
-  const selectEngine = (eng: EngineCatalogItem): void => {
-    if (!eng.available || !eng.dbType) return
-    const next = eng.dbType
-    setDbType(next)
+  const selectEngine = (eng: DbEngineSpec): void => {
+    setDbType(eng.dbType)
+    setConnectionMode(eng.supportedModes[0])
+    setAuthMode(eng.supportedAuth[0])
     setConfigTab('general')
     setTestMsg(null)
+    setUriInput('')
+    setUriError(null)
+    setExtraOptions({})
     setPort(eng.defaultPort ?? 0)
     setUsername(eng.defaultUser ?? '')
     setStep('configure')
   }
 
-  const isEmbeddedFileDb = dbType === 'sqlite' || dbType === 'duckdb' || dbType === 'turso'
+  const handleParseUri = async (): Promise<void> => {
+    if (!uriInput.trim()) return
+    setUriError(null)
+    try {
+      const parsed = await window.api.connections.parseUri(uriInput)
+      if (parsed.dbType) setDbType(parsed.dbType)
+      if (parsed.name && !name) setName(parsed.name)
+      if (parsed.host) setHost(parsed.host)
+      if (parsed.port !== undefined) setPort(parsed.port)
+      if (parsed.username !== undefined) setUsername(parsed.username)
+      if (parsed.password !== undefined) setPassword(parsed.password)
+      if (parsed.defaultDb !== undefined) setDefaultDb(parsed.defaultDb)
+      if (parsed.filePath !== undefined) setFilePath(parsed.filePath)
+      if (parsed.socketPath) setSocketPath(parsed.socketPath)
+      if (parsed.httpEndpoint) setHttpEndpoint(parsed.httpEndpoint)
+      if (parsed.sslConfig?.enabled) setSslEnabled(true)
+      if (parsed.extraOptions) setExtraOptions((prev) => ({ ...prev, ...parsed.extraOptions }))
+      setTestMsg({ ok: true, text: `Parsed URI for ${getEngineSpec(parsed.dbType ?? dbType).name}` })
+    } catch (err) {
+      setUriError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const isEmbeddedFileDb =
+    connectionMode === 'file' ||
+    activeEngine.protocolFamily === 'sqlite' ||
+    activeEngine.protocolFamily === 'duckdb'
 
   const buildInput = (): ConnectionInput => ({
     id: existing?.id,
@@ -410,22 +264,41 @@ export const ConnectionModal: React.FC = () => {
       name.trim() ||
       (isEmbeddedFileDb
         ? filePath.split(/[\\/]/).pop() || activeEngine.name
-        : `${activeEngine.name} (${host})`),
+        : connectionMode === 'http' && httpEndpoint
+          ? `${activeEngine.name} (${httpEndpoint.replace(/^https?:\/\//i, '')})`
+          : `${activeEngine.name} (${host})`),
     dbType,
+    connectionMode,
+    authMode,
     host,
     port,
     username,
     defaultDb,
     filePath,
+    socketPath: socketPath || undefined,
+    httpEndpoint: httpEndpoint || undefined,
+    clusterNodes: clusterNodes || undefined,
+    extraOptions: Object.keys(extraOptions).length > 0 ? extraOptions : undefined,
     envTag,
     color,
     readOnly,
     password: password || undefined,
+    apiToken: apiToken || undefined,
+    serviceAccountJson: serviceAccountJson || undefined,
+    clientKeyPem: clientKeyPem || undefined,
     sshPassword: sshPassword || undefined,
     proxyPassword: proxyPassword || undefined,
     iamSecretKey: iamSecretKey || undefined,
     keepExistingSecrets: Boolean(existing),
-    sslConfig: sslEnabled ? { enabled: true, rejectUnauthorized: sslRejectUnauthorized } : undefined,
+    sslConfig:
+      sslEnabled || authMode === 'mtls'
+        ? {
+            enabled: true,
+            rejectUnauthorized: sslRejectUnauthorized,
+            ca: sslCa || undefined,
+            cert: sslCert || undefined
+          }
+        : undefined,
     sshConfig: sshEnabled
       ? {
           enabled: true,
@@ -519,14 +392,29 @@ export const ConnectionModal: React.FC = () => {
             </div>
 
             {/* Search + Category Filter Bar */}
-            <div className="px-4 py-3 border-b dh-border dh-sidebar flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
+            <div className="px-4 py-2.5 border-b dh-border dh-sidebar space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 dh-subtle absolute left-2.5 top-2 pointer-events-none" />
+                  <input
+                    autoFocus
+                    value={engineSearch}
+                    onChange={(e) => setEngineSearch(e.target.value)}
+                    placeholder={`Search ${DB_ENGINE_REGISTRY.length} databases (e.g. MySQL, Kingbase, Qdrant, Trino)...`}
+                    className="w-full h-7 pl-8 pr-2 text-xs dh-input"
+                  />
+                </div>
+                <span className="text-[11px] dh-subtle shrink-0">
+                  {filteredEngines.length} / {DB_ENGINE_REGISTRY.length}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 flex-wrap">
                 {ENGINE_CATEGORIES.map((cat) => (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => setEngineCategory(cat)}
-                    className={`h-7 px-2.5 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer ${
+                    className={`h-6 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                       engineCategory === cat
                         ? 'bg-blue-600 text-white'
                         : 'dh-muted hover:text-current hover:bg-slate-500/10'
@@ -535,17 +423,6 @@ export const ConnectionModal: React.FC = () => {
                     {cat}
                   </button>
                 ))}
-              </div>
-
-              <div className="relative w-48">
-                <Search className="w-3.5 h-3.5 dh-subtle absolute left-2.5 top-2 pointer-events-none" />
-                <input
-                  autoFocus
-                  value={engineSearch}
-                  onChange={(e) => setEngineSearch(e.target.value)}
-                  placeholder="Search engine..."
-                  className="w-full h-7 pl-8 pr-2 text-xs dh-input"
-                />
               </div>
             </div>
 
@@ -556,43 +433,30 @@ export const ConnectionModal: React.FC = () => {
                   No matching database engines found.
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {filteredEngines.map((eng) => (
                     <button
-                      key={eng.id}
+                      key={eng.dbType}
                       type="button"
-                      disabled={!eng.available}
                       onClick={() => selectEngine(eng)}
-                      className={`group p-3 rounded-lg border text-left flex items-center gap-3 transition-all ${
-                        eng.available
-                          ? 'dh-border-strong dh-elevated hover:border-blue-500/60 hover:bg-blue-500/8 cursor-pointer'
-                          : 'dh-border opacity-45 cursor-not-allowed'
-                      }`}
+                      className="group p-2.5 rounded-lg border text-left flex items-center gap-2.5 transition-all dh-border-strong dh-elevated hover:border-blue-500/60 hover:bg-blue-500/8 cursor-pointer"
                     >
                       <div
-                        className="w-9 h-9 rounded-lg flex items-center justify-center text-white shrink-0 shadow-2xs"
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0 shadow-2xs"
                         style={{ backgroundColor: eng.accent }}
                       >
-                        {eng.dbType === 'sqlite' ? (
+                        {eng.protocolFamily === 'sqlite' || eng.protocolFamily === 'duckdb' ? (
                           <HardDrive className="w-4 h-4" />
-                        ) : eng.available ? (
-                          <Database className="w-4 h-4" />
                         ) : (
-                          <Server className="w-4 h-4" />
+                          <Database className="w-4 h-4" />
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1">
-                          <span className="text-[12.5px] font-semibold truncate">{eng.name}</span>
-                          {eng.available ? (
-                            <ChevronRight className="w-3.5 h-3.5 dh-subtle group-hover:text-blue-500 shrink-0" />
-                          ) : (
-                            <span className="text-[9.5px] uppercase px-1.5 py-0.5 rounded dh-surface dh-subtle shrink-0">
-                              Soon
-                            </span>
-                          )}
+                          <span className="text-[12px] font-semibold truncate">{eng.name}</span>
+                          <ChevronRight className="w-3.5 h-3.5 dh-subtle group-hover:text-blue-500 shrink-0" />
                         </div>
-                        <div className="text-[10.5px] dh-muted truncate mt-0.5">{eng.subtitle}</div>
+                        <div className="text-[10px] dh-muted truncate mt-0.5">{eng.subtitle}</div>
                       </div>
                     </button>
                   ))}
@@ -601,10 +465,7 @@ export const ConnectionModal: React.FC = () => {
             </div>
 
             <div className="h-11 shrink-0 flex items-center justify-between px-4 border-t dh-border dh-sidebar text-[11px] dh-subtle">
-              <span>
-                {ENGINE_CATALOG.filter((e) => e.available).length} ready ·{' '}
-                {ENGINE_CATALOG.filter((e) => !e.available).length} planned
-              </span>
+              <span>{DB_ENGINE_REGISTRY.length} engines · 9 categories · 12 connection & auth modes</span>
               <button
                 type="button"
                 onClick={() => setModal(null)}
@@ -721,9 +582,55 @@ export const ConnectionModal: React.FC = () => {
                     </label>
                   </div>
 
-                  {isEmbeddedFileDb ? (
+                  {/* Connection Mode Switcher */}
+                  <div className="space-y-1.5">
+                    <span className="dh-muted font-medium">Connection Method</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeEngine.supportedModes.map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setConnectionMode(m)}
+                          className={`h-7 px-2.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                            connectionMode === m
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'dh-border dh-elevated dh-muted hover:text-current'
+                          }`}
+                        >
+                          {MODE_LABELS[m]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Connection URI Parser */}
+                  {connectionMode === 'uri' && (
+                    <div className="space-y-1.5 p-3 rounded-lg border dh-border dh-elevated">
+                      <span className="dh-muted font-medium">
+                        Paste Connection URI ({activeEngine.uriSchemes.map((s) => `${s}://`).join(', ')})
+                      </span>
+                      <div className="flex gap-2">
+                        <input
+                          value={uriInput}
+                          onChange={(e) => setUriInput(e.target.value)}
+                          placeholder={`${activeEngine.uriSchemes[0] ?? dbType}://user:pass@host:${activeEngine.defaultPort || 5432}/db`}
+                          className="flex-1 h-8 px-2.5 dh-input font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleParseUri()}
+                          className="h-8 px-3 rounded-md bg-blue-600 text-white font-medium hover:bg-blue-500 cursor-pointer"
+                        >
+                          Parse URI
+                        </button>
+                      </div>
+                      {uriError && <p className="text-[11px] text-rose-400">{uriError}</p>}
+                    </div>
+                  )}
+
+                  {connectionMode === 'file' ? (
                     <label className="space-y-1.5 block">
-                      <span className="dh-muted font-medium">{activeEngine.name} File Path / URL</span>
+                      <span className="dh-muted font-medium">{activeEngine.name} File Path (or :memory:)</span>
                       <div className="flex gap-2">
                         <input
                           value={filePath}
@@ -731,9 +638,7 @@ export const ConnectionModal: React.FC = () => {
                           placeholder={
                             dbType === 'duckdb'
                               ? 'C:\\path\\to\\analytics.duckdb (or :memory:)'
-                              : dbType === 'turso'
-                                ? 'libsql://your-db.turso.io or local .db'
-                                : 'C:\\path\\to\\database.db'
+                              : 'C:\\path\\to\\database.db (or :memory:)'
                           }
                           className="flex-1 h-8 px-2.5 dh-input font-mono"
                         />
@@ -749,73 +654,183 @@ export const ConnectionModal: React.FC = () => {
                         </button>
                       </div>
                     </label>
+                  ) : connectionMode === 'socket' ? (
+                    <label className="space-y-1.5 block">
+                      <span className="dh-muted font-medium">Unix Socket / Windows Named Pipe Path</span>
+                      <input
+                        value={socketPath}
+                        onChange={(e) => setSocketPath(e.target.value)}
+                        placeholder="/var/run/mysqld/mysqld.sock or \\.\pipe\MySQL"
+                        className="w-full h-8 px-2.5 dh-input font-mono"
+                      />
+                    </label>
+                  ) : connectionMode === 'http' ? (
+                    <label className="space-y-1.5 block">
+                      <span className="dh-muted font-medium">HTTP / HTTPS Endpoint URL</span>
+                      <input
+                        value={httpEndpoint}
+                        onChange={(e) => setHttpEndpoint(e.target.value)}
+                        placeholder={`https://your-instance.example.com:${activeEngine.defaultPort || 443}`}
+                        className="w-full h-8 px-2.5 dh-input font-mono"
+                      />
+                    </label>
+                  ) : connectionMode === 'cluster' ? (
+                    <label className="space-y-1.5 block">
+                      <span className="dh-muted font-medium">Cluster / Sentinel Seed Nodes (comma-separated host:port)</span>
+                      <input
+                        value={clusterNodes}
+                        onChange={(e) => setClusterNodes(e.target.value)}
+                        placeholder={`node1.internal:${activeEngine.defaultPort || 6379}, node2.internal:${activeEngine.defaultPort || 6379}`}
+                        className="w-full h-8 px-2.5 dh-input font-mono"
+                      />
+                    </label>
                   ) : (
-                    <>
-                      <div className="grid grid-cols-4 gap-3.5">
-                        <label className="col-span-3 space-y-1.5 block">
-                          <span className="dh-muted font-medium">Host</span>
-                          <input
-                            value={host}
-                            onChange={(e) => setHost(e.target.value)}
-                            placeholder="127.0.0.1"
-                            className="w-full h-8 px-2.5 dh-input font-mono"
-                          />
-                        </label>
-                        <label className="space-y-1.5 block">
-                          <span className="dh-muted font-medium">Port</span>
-                          <input
-                            type="number"
-                            value={port}
-                            onChange={(e) => setPort(Number(e.target.value))}
-                            className="w-full h-8 px-2.5 dh-input font-mono"
-                          />
-                        </label>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3.5">
-                        {dbType !== 'redis' && (
-                          <label className="space-y-1.5 block">
-                            <span className="dh-muted font-medium">Username</span>
-                            <input
-                              value={username}
-                              onChange={(e) => setUsername(e.target.value)}
-                              className="w-full h-8 px-2.5 dh-input font-mono"
-                            />
-                          </label>
-                        )}
-                        <label className={`space-y-1.5 block ${dbType === 'redis' ? 'col-span-2' : ''}`}>
-                          <span className="dh-muted font-medium">
-                            {dbType === 'redis' ? 'AUTH Password' : 'Password'}{' '}
-                            {existing?.hasPassword && '(saved in vault)'}
-                          </span>
-                          <input
-                            type="password"
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder={existing?.hasPassword ? '••••••••' : 'Enter password'}
-                            className="w-full h-8 px-2.5 dh-input"
-                          />
-                        </label>
-                      </div>
-
-                      <label className="space-y-1.5 block">
+                    <div className="grid grid-cols-4 gap-3.5">
+                      <label className="col-span-3 space-y-1.5 block">
                         <span className="dh-muted font-medium">
-                          {dbType === 'redis' ? 'Redis DB Index (0–15)' : dbType === 'elasticsearch' ? 'Default Index Prefix' : 'Default Database'}
+                          {connectionMode === 'pooler' ? 'Pooler Host (PgBouncer / Supavisor)' : 'Host'}
                         </span>
                         <input
-                          value={defaultDb}
-                          onChange={(e) => setDefaultDb(e.target.value)}
-                          placeholder={
-                            dbType === 'redis'
-                              ? '0'
-                              : dbType === 'postgres' || dbType === 'supabase' || dbType === 'neon'
-                                ? 'postgres'
-                                : 'optional'
-                          }
+                          value={host}
+                          onChange={(e) => setHost(e.target.value)}
+                          placeholder="127.0.0.1"
                           className="w-full h-8 px-2.5 dh-input font-mono"
                         />
                       </label>
-                    </>
+                      <label className="space-y-1.5 block">
+                        <span className="dh-muted font-medium">Port</span>
+                        <input
+                          type="number"
+                          value={port}
+                          onChange={(e) => setPort(Number(e.target.value))}
+                          className="w-full h-8 px-2.5 dh-input font-mono"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {/* Authentication Method Selector */}
+                  {activeEngine.supportedAuth.length > 0 && (
+                    <div className="grid grid-cols-2 gap-3.5">
+                      <label className="space-y-1.5 block">
+                        <span className="dh-muted font-medium">Authentication Method</span>
+                        <div className="relative">
+                          <select
+                            value={authMode}
+                            onChange={(e) => setAuthMode(e.target.value as AuthMode)}
+                            className="appearance-none w-full h-8 pl-2.5 pr-7 dh-input cursor-pointer"
+                          >
+                            {activeEngine.supportedAuth.map((a) => (
+                              <option key={a} value={a}>
+                                {AUTH_LABELS[a]}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown className="w-3.5 h-3.5 dh-subtle absolute right-2 top-2.5 pointer-events-none" />
+                        </div>
+                      </label>
+                      {connectionMode !== 'file' && (
+                        <label className="space-y-1.5 block">
+                          <span className="dh-muted font-medium">
+                            {activeEngine.protocolFamily === 'redis'
+                              ? 'Redis DB Index (0–15)'
+                              : activeEngine.protocolFamily === 'elasticsearch'
+                                ? 'Default Index Prefix'
+                                : 'Default Database / Schema'}
+                          </span>
+                          <input
+                            value={defaultDb}
+                            onChange={(e) => setDefaultDb(e.target.value)}
+                            placeholder={
+                              activeEngine.protocolFamily === 'redis'
+                                ? '0'
+                                : activeEngine.protocolFamily === 'postgres'
+                                  ? 'postgres'
+                                  : 'optional'
+                            }
+                            className="w-full h-8 px-2.5 dh-input font-mono"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Dynamic Credential Inputs based on authMode */}
+                  {(authMode === 'password' || authMode === 'acl' || authMode === 'kerberos' || authMode === 'ntlm') && (
+                    <div className="grid grid-cols-2 gap-3.5">
+                      <label className="space-y-1.5 block">
+                        <span className="dh-muted font-medium">
+                          {authMode === 'kerberos' ? 'Principal' : authMode === 'ntlm' ? 'DOMAIN\\User' : 'Username'}
+                        </span>
+                        <input
+                          value={username}
+                          onChange={(e) => setUsername(e.target.value)}
+                          className="w-full h-8 px-2.5 dh-input font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1.5 block">
+                        <span className="dh-muted font-medium">
+                          Password {existing?.hasPassword && '(saved in vault)'}
+                        </span>
+                        <input
+                          type="password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={existing?.hasPassword ? '••••••••' : 'Enter password'}
+                          className="w-full h-8 px-2.5 dh-input"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {(authMode === 'token' || authMode === 'apikey') && (
+                    <label className="space-y-1.5 block">
+                      <span className="dh-muted font-medium">
+                        {authMode === 'apikey' ? 'API Key' : 'Bearer / Auth Token'}{' '}
+                        {existing?.hasApiToken && '(saved in vault)'}
+                      </span>
+                      <input
+                        type="password"
+                        value={apiToken}
+                        onChange={(e) => setApiToken(e.target.value)}
+                        placeholder={existing?.hasApiToken ? '••••••••' : 'Paste secret token / API key'}
+                        className="w-full h-8 px-2.5 dh-input font-mono"
+                      />
+                    </label>
+                  )}
+
+                  {authMode === 'gcp_sa' && (
+                    <label className="space-y-1.5 block">
+                      <span className="dh-muted font-medium">
+                        GCP Service Account JSON {existing?.hasApiToken && '(saved in vault)'}
+                      </span>
+                      <textarea
+                        rows={3}
+                        value={serviceAccountJson}
+                        onChange={(e) => setServiceAccountJson(e.target.value)}
+                        placeholder='{"type": "service_account", "project_id": "...", ...}'
+                        className="w-full p-2 dh-input font-mono text-[11px]"
+                      />
+                    </label>
+                  )}
+
+                  {/* Engine-specific Extra Fields (e.g. Oracle Service Name, OceanBase Tenant, Snowflake Warehouse, Influx Org) */}
+                  {activeEngine.extraFields && activeEngine.extraFields.length > 0 && (
+                    <div className="grid grid-cols-2 gap-3.5 pt-1">
+                      {activeEngine.extraFields.map((field) => (
+                        <label key={field.key} className="space-y-1.5 block">
+                          <span className="dh-muted font-medium">{field.label}</span>
+                          <input
+                            value={extraOptions[field.key] ?? ''}
+                            onChange={(e) =>
+                              setExtraOptions((prev) => ({ ...prev, [field.key]: e.target.value }))
+                            }
+                            placeholder={field.placeholder}
+                            className="w-full h-8 px-2.5 dh-input font-mono"
+                          />
+                        </label>
+                      ))}
+                    </div>
                   )}
                 </>
               )}
@@ -831,8 +846,8 @@ export const ConnectionModal: React.FC = () => {
                     <span>Enable SSL / TLS Encryption</span>
                   </label>
 
-                  {sslEnabled && (
-                    <div className="p-3.5 rounded-lg border dh-border dh-elevated space-y-2">
+                  {(sslEnabled || authMode === 'mtls') && (
+                    <div className="p-3.5 rounded-lg border dh-border dh-elevated space-y-3">
                       <label className="inline-flex items-center gap-2 cursor-pointer dh-muted">
                         <input
                           type="checkbox"
@@ -841,9 +856,38 @@ export const ConnectionModal: React.FC = () => {
                         />
                         <span>Verify server certificate (rejectUnauthorized)</span>
                       </label>
-                      <p className="text-[11px] dh-subtle">
-                        Uncheck when connecting to self-signed certificates in staging or internal networks.
-                      </p>
+                      <label className="space-y-1 block">
+                        <span className="dh-muted">CA Certificate PEM (optional)</span>
+                        <textarea
+                          rows={2}
+                          value={sslCa}
+                          onChange={(e) => setSslCa(e.target.value)}
+                          placeholder="-----BEGIN CERTIFICATE-----"
+                          className="w-full p-2 dh-input font-mono text-[11px]"
+                        />
+                      </label>
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="space-y-1 block">
+                          <span className="dh-muted">mTLS Client Certificate PEM</span>
+                          <textarea
+                            rows={2}
+                            value={sslCert}
+                            onChange={(e) => setSslCert(e.target.value)}
+                            placeholder="-----BEGIN CERTIFICATE-----"
+                            className="w-full p-2 dh-input font-mono text-[11px]"
+                          />
+                        </label>
+                        <label className="space-y-1 block">
+                          <span className="dh-muted">mTLS Client Private Key PEM (encrypted)</span>
+                          <textarea
+                            rows={2}
+                            value={clientKeyPem}
+                            onChange={(e) => setClientKeyPem(e.target.value)}
+                            placeholder="-----BEGIN PRIVATE KEY-----"
+                            className="w-full p-2 dh-input font-mono text-[11px]"
+                          />
+                        </label>
+                      </div>
                     </div>
                   )}
                 </div>

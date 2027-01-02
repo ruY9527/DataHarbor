@@ -1,3 +1,4 @@
+import { getEngineSpec } from '@shared/db-registry'
 import type {
   ConnectionConfig,
   ConnectionSecret,
@@ -188,37 +189,44 @@ export class ConnectionManager {
     return this.getDriver(connectionId)
   }
 
+  private canUseNetworkTunnel(config: ConnectionConfig): boolean {
+    if (config.connectionMode === 'file' || config.connectionMode === 'socket') return false
+    const family = getEngineSpec(config.dbType).protocolFamily
+    return family !== 'sqlite' && family !== 'duckdb'
+  }
+
   async testConnection(config: ConnectionConfig, secret?: ConnectionSecret): Promise<PingResult> {
     const tempId = `test-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const driver = createDriver(config.dbType)
+    const fallbackPort = getEngineSpec(config.dbType).defaultPort || 3306
     let effectiveConfig = config
     let effectiveSecret = secret
     try {
       if (config.iamConfig?.enabled && config.iamConfig.provider === 'aws_rds' && secret?.iamSecretKey) {
         const token = generateAwsRdsIamToken(
           config.host || '127.0.0.1',
-          config.port || (config.dbType === 'postgres' ? 5432 : 3306),
+          config.port || fallbackPort,
           config.username,
           config.iamConfig,
           secret.iamSecretKey
         )
         effectiveSecret = { ...secret, password: token }
       }
-      if (config.sshConfig?.enabled && config.dbType !== 'sqlite') {
+      if (config.sshConfig?.enabled && this.canUseNetworkTunnel(config)) {
         const forwarded = await this.tunnels.openTunnel(
           tempId,
           config.sshConfig,
           config.host || '127.0.0.1',
-          config.port || (config.dbType === 'postgres' ? 5432 : 3306),
+          config.port || fallbackPort,
           effectiveSecret
         )
         effectiveConfig = { ...config, host: forwarded.host, port: forwarded.port }
-      } else if (config.proxyConfig?.enabled && config.dbType !== 'sqlite') {
+      } else if (config.proxyConfig?.enabled && this.canUseNetworkTunnel(config)) {
         const forwarded = await this.tunnels.openProxyTunnel(
           tempId,
           config.proxyConfig,
           config.host || '127.0.0.1',
-          config.port || (config.dbType === 'postgres' ? 5432 : 3306),
+          config.port || fallbackPort,
           effectiveSecret?.proxyPassword
         )
         effectiveConfig = { ...config, host: forwarded.host, port: forwarded.port }
@@ -238,34 +246,35 @@ export class ConnectionManager {
     await this.disconnect(connectionId)
 
     const driver = createDriver(config.dbType)
+    const fallbackPort = getEngineSpec(config.dbType).defaultPort || 3306
     let effectiveConfig = config
     let effectiveSecret = secret
     try {
       if (config.iamConfig?.enabled && config.iamConfig.provider === 'aws_rds' && secret.iamSecretKey) {
         const token = generateAwsRdsIamToken(
           config.host || '127.0.0.1',
-          config.port || (config.dbType === 'postgres' ? 5432 : 3306),
+          config.port || fallbackPort,
           config.username,
           config.iamConfig,
           secret.iamSecretKey
         )
         effectiveSecret = { ...secret, password: token }
       }
-      if (config.sshConfig?.enabled && config.dbType !== 'sqlite') {
+      if (config.sshConfig?.enabled && this.canUseNetworkTunnel(config)) {
         const forwarded = await this.tunnels.openTunnel(
           connectionId,
           config.sshConfig,
           config.host || '127.0.0.1',
-          config.port || (config.dbType === 'postgres' ? 5432 : 3306),
+          config.port || fallbackPort,
           effectiveSecret
         )
         effectiveConfig = { ...config, host: forwarded.host, port: forwarded.port }
-      } else if (config.proxyConfig?.enabled && config.dbType !== 'sqlite') {
+      } else if (config.proxyConfig?.enabled && this.canUseNetworkTunnel(config)) {
         const forwarded = await this.tunnels.openProxyTunnel(
           connectionId,
           config.proxyConfig,
           config.host || '127.0.0.1',
-          config.port || (config.dbType === 'postgres' ? 5432 : 3306),
+          config.port || fallbackPort,
           effectiveSecret.proxyPassword
         )
         effectiveConfig = { ...config, host: forwarded.host, port: forwarded.port }

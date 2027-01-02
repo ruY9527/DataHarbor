@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DEFAULT_DB_PORTS } from '@shared/db-registry'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
 import type {
   AiAssistRequest,
@@ -107,29 +108,6 @@ export interface AppContext {
   getWindow: () => BrowserWindow | null
 }
 
-const DEFAULT_DB_PORTS: Record<DbType, number> = {
-  mysql: 3306,
-  mariadb: 3306,
-  tidb: 4000,
-  postgres: 5432,
-  sqlite: 0,
-  duckdb: 0,
-  redis: 6379,
-  clickhouse: 8123,
-  mongodb: 27017,
-  mssql: 1433,
-  oracle: 1521,
-  elasticsearch: 9200,
-  neo4j: 7687,
-  influxdb: 8086,
-  cassandra: 9042,
-  supabase: 5432,
-  neon: 5432,
-  turso: 0,
-  bigquery: 443,
-  snowflake: 443
-}
-
 function buildTempConfig(input: ConnectionInput, existing?: ConnectionConfig | null): ConnectionConfig {
   const now = Date.now()
   return {
@@ -137,11 +115,17 @@ function buildTempConfig(input: ConnectionInput, existing?: ConnectionConfig | n
     groupId: input.groupId ?? existing?.groupId ?? null,
     name: input.name || 'Test',
     dbType: input.dbType,
+    connectionMode: input.connectionMode ?? existing?.connectionMode,
+    authMode: input.authMode ?? existing?.authMode,
     host: input.host ?? existing?.host ?? '',
     port: input.port ?? existing?.port ?? DEFAULT_DB_PORTS[input.dbType] ?? 0,
     username: input.username ?? existing?.username ?? '',
     defaultDb: input.defaultDb ?? existing?.defaultDb ?? '',
     filePath: input.filePath ?? existing?.filePath ?? '',
+    socketPath: input.socketPath ?? existing?.socketPath,
+    httpEndpoint: input.httpEndpoint ?? existing?.httpEndpoint,
+    clusterNodes: input.clusterNodes ?? existing?.clusterNodes,
+    extraOptions: input.extraOptions ?? existing?.extraOptions,
     envTag: input.envTag ?? existing?.envTag ?? 'local',
     color: input.color ?? existing?.color ?? '#22c55e',
     readOnly: Boolean(input.readOnly),
@@ -188,7 +172,10 @@ export function registerIpcHandlers(ctx: AppContext): void {
         sshPassword: input.sshPassword || storedSecret.sshPassword,
         sshPassphrase: input.sshPassphrase || storedSecret.sshPassphrase,
         proxyPassword: input.proxyPassword || storedSecret.proxyPassword,
-        iamSecretKey: input.iamSecretKey || storedSecret.iamSecretKey
+        iamSecretKey: input.iamSecretKey || storedSecret.iamSecretKey,
+        apiToken: input.apiToken || storedSecret.apiToken,
+        serviceAccountJson: input.serviceAccountJson || storedSecret.serviceAccountJson,
+        clientKeyPem: input.clientKeyPem || storedSecret.clientKeyPem
       })
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err)

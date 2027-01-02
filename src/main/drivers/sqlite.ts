@@ -4,6 +4,7 @@ import type {
   CellMutation,
   ColumnMeta,
   ConnectionConfig,
+  ConnectionSecret,
   DatabaseMeta,
   DriverCapabilities,
   ExplainPlanNode,
@@ -52,19 +53,21 @@ export class SqliteDriver implements DbDriver {
     return this.db
   }
 
-  async connect(config: ConnectionConfig): Promise<void> {
-    const filePath = config.filePath?.trim()
-    if (!filePath) {
-      throw new Error('SQLite file path is required.')
-    }
-    if (config.readOnly && !existsSync(filePath)) {
+  async connect(config: ConnectionConfig, secret?: ConnectionSecret): Promise<void> {
+    const filePath = config.filePath?.trim() || ':memory:'
+    const isMemory = filePath === ':memory:'
+    if (!isMemory && config.readOnly && !existsSync(filePath)) {
       throw new Error(`SQLite database file not found: ${filePath}`)
     }
     this.db = new Database(filePath, {
-      readonly: Boolean(config.readOnly),
-      fileMustExist: Boolean(config.readOnly)
+      readonly: Boolean(config.readOnly && !isMemory),
+      fileMustExist: Boolean(config.readOnly && !isMemory)
     })
-    if (!config.readOnly) {
+    if (config.dbType === 'sqlcipher' && secret?.password) {
+      const escapedKey = secret.password.replace(/'/g, "''")
+      this.db.pragma(`key = '${escapedKey}'`)
+    }
+    if (!config.readOnly || isMemory) {
       this.db.pragma('foreign_keys = ON')
     }
     this.config = config

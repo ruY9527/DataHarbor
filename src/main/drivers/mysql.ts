@@ -60,13 +60,28 @@ export class MySqlDriver implements DbDriver {
           rejectUnauthorized: config.sslConfig.rejectUnauthorized ?? true,
           ca: config.sslConfig.ca || undefined,
           cert: config.sslConfig.cert || undefined,
-          key: config.sslConfig.key || undefined
+          key: secret?.clientKeyPem || config.sslConfig.key || undefined
         }
       : undefined
 
+    let host = config.host || '127.0.0.1'
+    let port = config.port || 3306
+    if (config.connectionMode === 'cluster' && config.clusterNodes) {
+      const first = config.clusterNodes.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)[0]
+      if (first) {
+        const idx = first.lastIndexOf(':')
+        if (idx > 0 && Number.isFinite(Number(first.slice(idx + 1)))) {
+          host = first.slice(0, idx)
+          port = Number(first.slice(idx + 1))
+        } else {
+          host = first
+        }
+      }
+    }
+
+    const useSocket = config.connectionMode === 'socket' && Boolean(config.socketPath)
     this.pool = mysql.createPool({
-      host: config.host || '127.0.0.1',
-      port: config.port || 3306,
+      ...(useSocket ? { socketPath: config.socketPath } : { host, port }),
       user: config.username || 'root',
       password: secret?.password ?? '',
       database: config.defaultDb || undefined,
