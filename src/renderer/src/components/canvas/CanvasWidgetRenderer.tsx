@@ -6,6 +6,7 @@ import {
   applyQuickCalc,
   bucketDateLabel,
   detectAnomalyIndices,
+  forecastLinearTrend,
   formatMetricValue,
   prepareDatasetRows
 } from './canvas-data-engine'
@@ -22,6 +23,7 @@ interface Props {
   theme: CanvasThemeSpec
   activeFilter: CanvasFilterState | null
   onCrossFilter: (filter: CanvasFilterState | null) => void
+  onInspectData?: (widget: CanvasWidget, rows: Record<string, SqlValue>[]) => void
 }
 
 function fmtNum(v: number): string {
@@ -98,7 +100,8 @@ export const CanvasWidgetRenderer: React.FC<Props> = ({
   datasets,
   theme,
   activeFilter,
-  onCrossFilter
+  onCrossFilter,
+  onInspectData
 }) => {
   const [nowClock, setNowClock] = useState(() => new Date())
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
@@ -268,16 +271,33 @@ export const CanvasWidgetRenderer: React.FC<Props> = ({
       )}
 
       {widget.style.showTitle !== false && widget.type !== 'filter_pills' && widget.type !== 'marquee_ticker' && (
-        <div className="flex items-center justify-between gap-2 mb-2 shrink-0">
+        <div className="flex items-center justify-between gap-2 mb-2 shrink-0 group/hdr">
           <div className="flex items-center gap-2 min-w-0">
             <span className="w-1 h-3.5 rounded-full shrink-0" style={{ backgroundColor: accent }} />
             <span className="text-[13px] font-semibold truncate">{widget.title}</span>
           </div>
-          {activeFilter && widget.binding?.dimensionField === activeFilter.field && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium" style={{ backgroundColor: accent, color: '#041022' }}>
-              已筛选: {activeFilter.value}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {activeFilter && widget.binding?.dimensionField === activeFilter.field && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium" style={{ backgroundColor: accent, color: '#041022' }}>
+                已筛选: {activeFilter.value}
+              </span>
+            )}
+            {onInspectData && filteredRows.length > 0 && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onInspectData(widget, filteredRows)
+                }}
+                className="opacity-0 group-hover/hdr:opacity-100 px-1.5 py-0.5 rounded border text-[10px] transition-opacity cursor-pointer"
+                style={{ borderColor: theme.border, color: theme.muted }}
+                title="查看图表底层明细数据并导出 CSV (C069)"
+              >
+                数据
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -489,20 +509,30 @@ export const CanvasWidgetRenderer: React.FC<Props> = ({
           )
         })()}
 
-        {/* 7. Smooth Line / Area Chart */}
+        {/* 7. Smooth Line / Area Chart + Reference Line + 2σ Anomaly + 3-Period OLS Forecast */}
         {widget.type === 'line_area' && (() => {
-          const maxV = Math.max(1, ...series.map((d) => d.value))
+          const forecastVals = series.length >= 4 ? forecastLinearTrend(series.map((d) => d.value), 3) : []
+          const refVal = widget.binding?.referenceLine
+          const allVals = [...series.map((d) => d.value), ...forecastVals, ...(refVal ? [refVal] : [])]
+          const maxV = Math.max(1, ...allVals)
+          const totalPts = series.length + forecastVals.length
           const w = 460
           const h = 210
           const padX = 28
           const padY = 26
-          const step = series.length > 1 ? (w - padX * 2) / (series.length - 1) : 0
+          const step = totalPts > 1 ? (w - padX * 2) / (totalPts - 1) : 0
           const pts = series.map((d, i) => ({
             x: padX + i * step,
             y: h - padY - (d.value / maxV) * (h - padY * 2 - 8),
             d
           }))
+          const fcPts = forecastVals.map((v, k) => ({
+            x: padX + (series.length + k) * step,
+            y: h - padY - (Math.max(0, v) / maxV) * (h - padY * 2 - 8),
+            v
+          }))
           const polyPts = pts.map((p) => `${p.x},${p.y}`).join(' ')
+          const refY = refVal ? h - padY - (refVal / maxV) * (h - padY * 2 - 8) : null
           return (
             <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-full">
               <defs>
@@ -522,34 +552,67 @@ export const CanvasWidgetRenderer: React.FC<Props> = ({
                   strokeDasharray="3 3"
                 />
               ))}
+              {refY !== null && (
+                <g>
+                  <line x1={padX} y1={refY} x2={w - padX} y2={refY} stroke="#f59e0b" strokeWidth="1.5" strokeDasharray="5 4" />
+                  <text x={w - padX} y={refY - 4} textAnchor="end" fill="#f59e0b" fontSize="9">
+                    目标线: {fmtScaled(refVal!)}
+                  </text>
+                </g>
+              )}
               {pts.length > 1 && (
                 <polygon
                   points={`${padX},${h - padY} ${polyPts} ${pts[pts.length - 1].x},${h - padY}`}
                   fill={`url(#area-${widget.id})`}
                 />
               )}
-              {pts.length > 1 && (
-                <polyline fill="none" stroke={accent} strokeWidth="2.5" points={polyPts} />
+              {pts.length > 1 && <polyline fill="none" stroke={accent} strokeWidth="2.5" points={polyPts} />}
+              {pts.length > 0 && fcPts.length > 0 && (
+                <polyline
+                  fill="none"
+                  stroke={theme.accentSecondary}
+                  strokeWidth="2"
+                  strokeDasharray="5 4"
+                  points={[`${pts[pts.length - 1].x},${pts[pts.length - 1].y}`, ...fcPts.map((f) => `${f.x},${f.y}`)].join(' ')}
+                />
               )}
-              {pts.map((p, i) => (
-                <g
-                  key={p.d.label}
-                  className="cursor-pointer"
-                  onMouseEnter={() => setHoverIdx(i)}
-                  onMouseLeave={() => setHoverIdx(null)}
-                  onClick={() => triggerFilter(p.d.label)}
-                >
-                  <circle cx={p.x} cy={p.y} r={hoverIdx === i ? 6 : 3.5} fill={accent} stroke={theme.bg} strokeWidth="1.5" />
-                  {hoverIdx === i && (
-                    <text x={p.x} y={p.y - 10} textAnchor="middle" fill={theme.text} fontSize="11" fontWeight="700">
-                      {fmtNum(p.d.value)}
-                    </text>
-                  )}
-                  <text x={p.x} y={h - 6} textAnchor="middle" fill={theme.muted} fontSize="9.5">
-                    {p.d.label.slice(0, 7)}
+              {fcPts.map((f, idx) => (
+                <g key={`fc-${idx}`}>
+                  <circle cx={f.x} cy={f.y} r="3" fill={theme.accentSecondary} />
+                  <text x={f.x} y={h - 6} textAnchor="middle" fill={theme.accentSecondary} fontSize="8.5">
+                    预测+{idx + 1}
                   </text>
                 </g>
               ))}
+              {pts.map((p, i) => {
+                const isAnom = anomalySet.has(i)
+                return (
+                  <g
+                    key={p.d.label}
+                    className="cursor-pointer"
+                    onMouseEnter={() => setHoverIdx(i)}
+                    onMouseLeave={() => setHoverIdx(null)}
+                    onClick={() => triggerFilter(p.d.label)}
+                  >
+                    <circle
+                      cx={p.x}
+                      cy={p.y}
+                      r={hoverIdx === i ? 6 : isAnom ? 5 : 3.5}
+                      fill={isAnom ? '#ef4444' : accent}
+                      stroke={theme.bg}
+                      strokeWidth="1.5"
+                    />
+                    {(hoverIdx === i || isAnom) && (
+                      <text x={p.x} y={p.y - 10} textAnchor="middle" fill={isAnom ? '#ef4444' : theme.text} fontSize="10.5" fontWeight="700">
+                        {isAnom ? `⚠ ${fmtScaled(p.d.value)}` : fmtScaled(p.d.value)}
+                      </text>
+                    )}
+                    <text x={p.x} y={h - 6} textAnchor="middle" fill={theme.muted} fontSize="9.5">
+                      {p.d.label.slice(0, 7)}
+                    </text>
+                  </g>
+                )
+              })}
             </svg>
           )
         })()}

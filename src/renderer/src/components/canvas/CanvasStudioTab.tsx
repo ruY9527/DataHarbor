@@ -22,20 +22,33 @@ import {
   EyeOff,
   ArrowUp,
   ArrowDown,
-  RotateCcw
+  RotateCcw,
+  BarChart3,
+  RefreshCw,
+  AlignLeft,
+  AlignCenterHorizontal,
+  AlignRight,
+  AlignStartVertical,
+  AlignEndVertical,
+  Columns3,
+  Filter,
+  X
 } from 'lucide-react'
 import type {
   CanvasAggregation,
   CanvasDataset,
+  CanvasFilterRule,
   CanvasProject,
   CanvasThemeId,
   CanvasWidget,
   CanvasWidgetStyle,
   CanvasWidgetType
 } from '@shared/canvas-types'
+import type { SqlValue } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
 import { buildDatasetFromRows, CANVAS_THEME_LIST, CANVAS_THEMES } from './canvas-themes'
 import { buildAutoDashboardFromDataset, CANVAS_TEMPLATES } from './canvas-templates'
+import { buildCrossPivot, computeDatasetEda } from './canvas-data-engine'
 import { CanvasWidgetRenderer, type CanvasFilterState } from './CanvasWidgetRenderer'
 
 const WIDGET_GALLERY: { type: CanvasWidgetType; label: string; group: string; w: number; h: number }[] = [
@@ -76,11 +89,20 @@ const WIDGET_GALLERY: { type: CanvasWidgetType; label: string; group: string; w:
 const SNAP = 12
 
 export const CanvasStudioTab: React.FC = () => {
-  const { pendingCanvasDataset, clearPendingCanvasDataset, pushToast } = useWorkbenchStore()
+  const {
+    pendingCanvasDataset,
+    clearPendingCanvasDataset,
+    pushToast,
+    activeConnectionId,
+    activeDatabase,
+    activeSchema,
+    objectsByKey
+  } = useWorkbenchStore()
 
   const [project, setProject] = useState<CanvasProject>(() => CANVAS_TEMPLATES[0].build())
   const [savedProjects, setSavedProjects] = useState<CanvasProject[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [leftTab, setLeftTab] = useState<'widgets' | 'templates' | 'layers'>('widgets')
   const [zoom, setZoom] = useState<number>(0.55)
   const [presenting, setPresenting] = useState(false)
@@ -96,6 +118,21 @@ export const CanvasStudioTab: React.FC = () => {
   const [newCalcName, setNewCalcName] = useState('')
   const [newCalcFormula, setNewCalcFormula] = useState('')
   const [activePageIdx, setActivePageIdx] = useState(0)
+  // Live DB Pull & Auto-Refresh
+  const [liveTable, setLiveTable] = useState('')
+  const [autoRefreshSec, setAutoRefreshSec] = useState<number>(0)
+  const [pullingDb, setPullingDb] = useState(false)
+  // Visual Filter Rules Builder (C023)
+  const [filterField, setFilterField] = useState('')
+  const [filterOp, setFilterOp] = useState<CanvasFilterRule['op']>('eq')
+  const [filterVal, setFilterVal] = useState('')
+  // Interactive EDA & 2D Cross-Pivot Modal + Underlying Data Inspector
+  const [edaModalOpen, setEdaModalOpen] = useState(false)
+  const [pivotRow, setPivotRow] = useState('')
+  const [pivotCol, setPivotCol] = useState('')
+  const [pivotVal, setPivotVal] = useState('')
+  const [pivotAgg, setPivotAgg] = useState<'sum' | 'avg' | 'count'>('sum')
+  const [inspectedData, setInspectedData] = useState<{ title: string; rows: Record<string, SqlValue>[] } | null>(null)
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{
@@ -481,6 +518,173 @@ export const CanvasStudioTab: React.FC = () => {
 
   const activeDs = project.datasets.find((d) => d.id === selectedWidget?.binding?.datasetId) ?? project.datasets[0]
 
+  const dbTables = useMemo(() => {
+    if (!activeConnectionId || !activeDatabase) return []
+    const key = `${activeConnectionId}:${activeDatabase}:${activeSchema ?? ''}`
+    const fallbackKey = `${activeConnectionId}:${activeDatabase}`
+    const objs = objectsByKey[key] ?? objectsByKey[fallbackKey] ?? []
+    return objs.filter((o) => o.type === 'table' || o.type === 'view').map((o) => o.name)
+  }, [activeConnectionId, activeDatabase, activeSchema, objectsByKey])
+
+  const pullLiveTableData = async (tableName: string, regenerate = false): Promise<void> => {
+    if (!activeConnectionId || !activeDatabase || !tableName.trim()) {
+      pushToast({ level: 'warn', text: '请先在左侧连接数据库并选择一张数据表' })
+      return
+    }
+    setPullingDb(true)
+    try {
+      const res = await window.api.query.fetchPage(activeConnectionId, {
+        queryId: `canvas-live-${Date.now()}`,
+        target: { database: activeDatabase, schema: activeSchema, table: tableName.trim() },
+        page: 1,
+        pageSize: 1000
+      })
+      if (!res.rows || res.rows.length === 0) {
+        pushToast({ level: 'warn', text: `表 "${tableName}" 返回 0 行数据` })
+        return
+      }
+      const freshDs = buildDatasetFromRows(tableName.trim(), res.rows)
+      freshDs.connectionId = activeConnectionId
+      freshDs.database = activeDatabase
+      if (regenerate) {
+        const nextProj = buildAutoDashboardFromDataset(freshDs, {
+          title: `${tableName.trim()} · 实时数据库大屏`,
+          mode: project.mode,
+          themeId: project.themeId
+        })
+        commitChange(() => nextProj)
+        setSelectedId(null)
+        setSelectedIds([])
+        pushToast({ level: 'success', text: `已从 "${tableName}" 拉取 ${res.rows.length} 行并自动生成实时大屏！` })
+      } else {
+        setProject((prev) => {
+          const prevPrimary = prev.datasets[0]
+          const mergedDs: CanvasDataset = {
+            ...freshDs,
+            id: prevPrimary?.id ?? freshDs.id,
+            calculatedFields: prevPrimary?.calculatedFields,
+            filterRules: prevPrimary?.filterRules
+          }
+          return {
+            ...prev,
+            updatedAt: Date.now(),
+            datasets: prev.datasets.length > 0 ? [mergedDs, ...prev.datasets.slice(1)] : [mergedDs]
+          }
+        })
+        pushToast({ level: 'success', text: `已刷新实时表 "${tableName}" (${res.rows.length} 行)` })
+      }
+    } catch (err) {
+      pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setPullingDb(false)
+    }
+  }
+
+  useEffect(() => {
+    if (autoRefreshSec <= 0 || !liveTable.trim() || !activeConnectionId || !activeDatabase) return
+    const timer = setInterval(() => {
+      void pullLiveTableData(liveTable, false)
+    }, autoRefreshSec * 1000)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRefreshSec, liveTable, activeConnectionId, activeDatabase, activeSchema])
+
+  const alignSelected = (mode: 'left' | 'center' | 'right' | 'top' | 'bottom' | 'distributeH'): void => {
+    const targets = project.widgets.filter((w) => selectedIds.includes(w.id) && !w.locked)
+    if (targets.length < 2) return
+    const minX = Math.min(...targets.map((w) => w.x))
+    const maxRight = Math.max(...targets.map((w) => w.x + w.w))
+    const midX = (minX + maxRight) / 2
+    const minY = Math.min(...targets.map((w) => w.y))
+    const maxBottom = Math.max(...targets.map((w) => w.y + w.h))
+    const sortedX = [...targets].sort((a, b) => a.x - b.x)
+    const spanX = sortedX[sortedX.length - 1].x - sortedX[0].x
+    const stepX = sortedX.length > 1 ? spanX / (sortedX.length - 1) : 0
+
+    commitChange((prev) => ({
+      ...prev,
+      updatedAt: Date.now(),
+      widgets: prev.widgets.map((w) => {
+        if (!selectedIds.includes(w.id) || w.locked) return w
+        if (mode === 'left') return { ...w, x: minX }
+        if (mode === 'right') return { ...w, x: Math.max(0, maxRight - w.w) }
+        if (mode === 'center') return { ...w, x: Math.max(0, Math.round(midX - w.w / 2)) }
+        if (mode === 'top') return { ...w, y: minY }
+        if (mode === 'bottom') return { ...w, y: Math.max(0, maxBottom - w.h) }
+        if (mode === 'distributeH') {
+          const idx = sortedX.findIndex((s) => s.id === w.id)
+          return { ...w, x: Math.round(sortedX[0].x + idx * stepX) }
+        }
+        return w
+      })
+    }))
+  }
+
+  const handleAddFilterRule = (): void => {
+    if (!activeDs || !filterField) return
+    if (filterOp !== 'not_null' && !filterVal.trim()) return
+    const rule: CanvasFilterRule = {
+      field: filterField,
+      op: filterOp,
+      value: filterOp === 'not_null' ? undefined : filterVal.trim()
+    }
+    commitChange((prev) => ({
+      ...prev,
+      datasets: prev.datasets.map((ds) =>
+        ds.id === activeDs.id ? { ...ds, filterRules: [...(ds.filterRules ?? []), rule] } : ds
+      )
+    }))
+    setFilterVal('')
+    pushToast({ level: 'success', text: `已添加数据集过滤规则：${rule.field} ${rule.op} ${rule.value ?? ''}` })
+  }
+
+  const handleRemoveFilterRule = (idx: number): void => {
+    if (!activeDs) return
+    commitChange((prev) => ({
+      ...prev,
+      datasets: prev.datasets.map((ds) =>
+        ds.id === activeDs.id
+          ? { ...ds, filterRules: (ds.filterRules ?? []).filter((_, i) => i !== idx) }
+          : ds
+      )
+    }))
+  }
+
+  const downloadCsv = (title: string, rows: Record<string, SqlValue>[]): void => {
+    if (rows.length === 0) return
+    const cols = Object.keys(rows[0])
+    const esc = (v: unknown): string => {
+      const s = v === null || v === undefined ? '' : String(v)
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+    }
+    const csv = '\uFEFF' + [cols.map(esc).join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\r\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${title.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+    pushToast({ level: 'success', text: `已导出 "${a.download}" (${rows.length} 行)` })
+  }
+
+  const edaReport = useMemo(() => (edaModalOpen && activeDs ? computeDatasetEda(activeDs) : null), [edaModalOpen, activeDs])
+  const pivotTable = useMemo(() => {
+    if (!edaModalOpen || !activeDs) return null
+    const dims = activeDs.columns.filter((c) => c.kind !== 'metric').map((c) => c.name)
+    const metrics = activeDs.columns.filter((c) => c.kind === 'metric').map((c) => c.name)
+    const rField = pivotRow || dims[0] || activeDs.columns[0]?.name
+    const cField = pivotCol || dims[1] || dims[0] || activeDs.columns[1]?.name
+    const vField = pivotVal || metrics[0] || activeDs.columns[1]?.name
+    if (!rField || !cField || !vField) return null
+    return {
+      rField,
+      cField,
+      vField,
+      data: buildCrossPivot(activeDs.rows, rField, cField, vField, pivotAgg)
+    }
+  }, [edaModalOpen, activeDs, pivotRow, pivotCol, pivotVal, pivotAgg])
+
   return (
     <div className="w-full h-full flex flex-col overflow-hidden text-xs dh-surface">
       {/* Studio Top Toolbar */}
@@ -557,6 +761,14 @@ export const CanvasStudioTab: React.FC = () => {
 
         {/* Right Action Buttons */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setEdaModalOpen(true)}
+            className="h-7 px-2 rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 inline-flex items-center gap-1 cursor-pointer"
+            title="数据集统计体检 (EDA：均值/中位数/P90/标准差/相关性) & 二维交叉透视表"
+          >
+            <BarChart3 className="w-3.5 h-3.5" /> 体检&透视
+          </button>
           <button
             type="button"
             onClick={() => void handleAiBeautify()}
@@ -821,12 +1033,42 @@ export const CanvasStudioTab: React.FC = () => {
         {/* Center Interactive Zoomable Freeform Canvas */}
         <main
           ref={viewportRef}
-          onClick={() => setSelectedId(null)}
+          onClick={() => {
+            setSelectedId(null)
+            setSelectedIds([])
+          }}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           className="flex-1 relative overflow-auto flex items-center justify-center p-6"
           style={{ background: '#0b101b' }}
         >
+          {/* Multi-Select Alignment Toolbar */}
+          {selectedIds.length >= 2 && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="fixed top-24 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full border dh-border-strong dh-surface shadow-xl text-[11px]"
+            >
+              <span className="text-sky-400 font-semibold pr-1.5 border-r dh-border">已选 {selectedIds.length} 项</span>
+              <button onClick={() => alignSelected('left')} className="p-1 rounded hover:bg-slate-500/20 cursor-pointer" title="左对齐">
+                <AlignLeft className="w-3.5 h-3.5" />
+              </button>
+              <button onClick={() => alignSelected('center')} className="p-1 rounded hover:bg-slate-500/20 cursor-pointer" title="水平居中">
+                <AlignCenterHorizontal className="w-3.5 h-3.5" />
+              </button>
+              <button onClick={() => alignSelected('right')} className="p-1 rounded hover:bg-slate-500/20 cursor-pointer" title="右对齐">
+                <AlignRight className="w-3.5 h-3.5" />
+              </button>
+              <button onClick={() => alignSelected('top')} className="p-1 rounded hover:bg-slate-500/20 cursor-pointer" title="顶对齐">
+                <AlignStartVertical className="w-3.5 h-3.5" />
+              </button>
+              <button onClick={() => alignSelected('bottom')} className="p-1 rounded hover:bg-slate-500/20 cursor-pointer" title="底对齐">
+                <AlignEndVertical className="w-3.5 h-3.5" />
+              </button>
+              <button onClick={() => alignSelected('distributeH')} className="p-1 rounded hover:bg-slate-500/20 cursor-pointer" title="水平等距分布">
+                <Columns3 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           <div
             style={{
               width: project.width * zoom,
@@ -850,6 +1092,26 @@ export const CanvasStudioTab: React.FC = () => {
                 borderRadius: 12
               }}
             >
+              {/* C002: Report Header & Footer */}
+              {project.headerText && (
+                <div
+                  className="absolute top-2 left-6 right-6 z-[850] flex items-center justify-between text-xs pb-1 border-b pointer-events-none"
+                  style={{ color: theme.muted, borderColor: theme.border }}
+                >
+                  <span>{project.headerText}</span>
+                  <span>{project.name}</span>
+                </div>
+              )}
+              {project.footerText && (
+                <div
+                  className="absolute bottom-2 left-6 right-6 z-[850] flex items-center justify-between text-xs pt-1 border-t pointer-events-none"
+                  style={{ color: theme.muted, borderColor: theme.border }}
+                >
+                  <span>{project.footerText}</span>
+                  <span>Page {activePageIdx + 1}</span>
+                </div>
+              )}
+
               {/* C003: Live Watermark Overlay */}
               {project.watermarkText && (
                 <div
@@ -876,14 +1138,22 @@ export const CanvasStudioTab: React.FC = () => {
 
               {project.widgets.map((w) => {
                 if (w.hidden) return null
-                const isSelected = selectedId === w.id
+                const isSelected = selectedId === w.id || selectedIds.includes(w.id)
                 return (
                   <div
                     key={w.id}
                     onPointerDown={(e) => startDrag(e, w, 'move')}
                     onClick={(e) => {
                       e.stopPropagation()
-                      setSelectedId(w.id)
+                      if (e.shiftKey) {
+                        setSelectedIds((prev) =>
+                          prev.includes(w.id) ? prev.filter((id) => id !== w.id) : [...prev, w.id]
+                        )
+                        setSelectedId(w.id)
+                      } else {
+                        setSelectedId(w.id)
+                        setSelectedIds([w.id])
+                      }
                     }}
                     style={{
                       position: 'absolute',
@@ -903,6 +1173,7 @@ export const CanvasStudioTab: React.FC = () => {
                       theme={theme}
                       activeFilter={activeFilter}
                       onCrossFilter={setActiveFilter}
+                      onInspectData={(widget, rows) => setInspectedData({ title: widget.title, rows })}
                     />
                     {isSelected && !w.locked && (
                       <>
@@ -1007,9 +1278,156 @@ export const CanvasStudioTab: React.FC = () => {
                   </div>
                 </div>
               ))}
+              {/* Live DB Table Pull & Auto-Refresh */}
+              <div className="p-2.5 rounded-lg border dh-border dh-elevated space-y-2">
+                <div className="font-semibold text-[11px] text-cyan-400 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1">
+                    <RefreshCw className={`w-3 h-3 ${pullingDb ? 'animate-spin' : ''}`} /> 实时数据库绑定
+                  </span>
+                  {autoRefreshSec > 0 && <span className="text-[10px] text-emerald-400">每{autoRefreshSec}s</span>}
+                </div>
+                {activeConnectionId && activeDatabase ? (
+                  <>
+                    {dbTables.length > 0 ? (
+                      <select
+                        value={liveTable}
+                        onChange={(e) => setLiveTable(e.target.value)}
+                        className="w-full h-7 px-1.5 dh-input text-[11px]"
+                      >
+                        <option value="">选择当前库的数据表 ({dbTables.length})...</option>
+                        {dbTables.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        value={liveTable}
+                        onChange={(e) => setLiveTable(e.target.value)}
+                        placeholder={`输入 ${activeDatabase} 中的表名...`}
+                        className="w-full h-7 px-2 dh-input text-[11px]"
+                      />
+                    )}
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={pullingDb || !liveTable.trim()}
+                        onClick={() => void pullLiveTableData(liveTable, false)}
+                        className="h-7 rounded border dh-border-strong hover:bg-cyan-500/15 text-cyan-300 disabled:opacity-40 cursor-pointer"
+                      >
+                        刷新数据
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pullingDb || !liveTable.trim()}
+                        onClick={() => void pullLiveTableData(liveTable, true)}
+                        className="h-7 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-medium disabled:opacity-40 cursor-pointer"
+                      >
+                        一键生成大屏
+                      </button>
+                    </div>
+                    <label className="flex items-center justify-between text-[11px] dh-muted">
+                      <span>大屏定时自动刷新</span>
+                      <select
+                        value={autoRefreshSec}
+                        onChange={(e) => setAutoRefreshSec(Number(e.target.value))}
+                        className="h-6 px-1.5 dh-input text-[10px]"
+                      >
+                        <option value={0}>关闭</option>
+                        <option value={10}>每 10 秒</option>
+                        <option value={30}>每 30 秒</option>
+                        <option value={60}>每 60 秒</option>
+                      </select>
+                    </label>
+                  </>
+                ) : (
+                  <div className="text-[10.5px] dh-subtle">
+                    连接任意数据库并选中库后，可在此直接拉取真实表并开启定时大屏刷新。
+                  </div>
+                )}
+              </div>
+
+              {/* Visual Dataset Filter Rules Builder (C023) */}
+              {activeDs && (
+                <div className="p-2.5 rounded-lg border dh-border dh-elevated space-y-2">
+                  <div className="font-semibold text-[11px] text-sky-400 inline-flex items-center gap-1">
+                    <Filter className="w-3 h-3" /> 可视化数据过滤器 (C023)
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <select
+                      value={filterField}
+                      onChange={(e) => setFilterField(e.target.value)}
+                      className="h-7 px-1 dh-input text-[11px]"
+                    >
+                      <option value="">选择字段...</option>
+                      {activeDs.columns.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={filterOp}
+                      onChange={(e) => setFilterOp(e.target.value as CanvasFilterRule['op'])}
+                      className="h-7 px-1 dh-input text-[11px]"
+                    >
+                      <option value="eq">等于 (=)</option>
+                      <option value="neq">不等于 (!=)</option>
+                      <option value="gt">大于 (&gt;)</option>
+                      <option value="lt">小于 (&lt;)</option>
+                      <option value="contains">包含</option>
+                      <option value="not_null">非空</option>
+                    </select>
+                  </div>
+                  {filterOp !== 'not_null' && (
+                    <input
+                      value={filterVal}
+                      onChange={(e) => setFilterVal(e.target.value)}
+                      placeholder="过滤值..."
+                      className="w-full h-7 px-2 dh-input text-[11px]"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleAddFilterRule}
+                    className="w-full h-7 rounded bg-sky-600 hover:bg-sky-500 text-white font-medium cursor-pointer"
+                  >
+                    + 添加过滤条件
+                  </button>
+                  {(activeDs.filterRules ?? []).length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {(activeDs.filterRules ?? []).map((r, i) => (
+                        <span
+                          key={`${r.field}-${i}`}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[10px] font-mono"
+                        >
+                          {r.field} {r.op} {r.value ?? ''}
+                          <button onClick={() => handleRemoveFilterRule(i)} className="hover:text-rose-400 cursor-pointer">
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Report / Global Settings & Zero-Code Calculated Fields */}
               <div className="p-2.5 rounded-lg border dh-border dh-elevated space-y-2">
-                <div className="font-semibold text-[11px] text-amber-400">报告安全与水印 (C003/C087)</div>
+                <div className="font-semibold text-[11px] text-amber-400">页眉页脚与报告安全 (C002/C003/C087)</div>
+                <input
+                  value={project.headerText ?? ''}
+                  onChange={(e) => setProject((p) => ({ ...p, headerText: e.target.value }))}
+                  placeholder="报告页眉（如：2027 Q1 经营分析周报）"
+                  className="w-full h-7 px-2 dh-input text-[11px]"
+                />
+                <input
+                  value={project.footerText ?? ''}
+                  onChange={(e) => setProject((p) => ({ ...p, footerText: e.target.value }))}
+                  placeholder="报告页脚（如：数据来源：DataHarbor BI）"
+                  className="w-full h-7 px-2 dh-input text-[11px]"
+                />
                 <input
                   value={project.watermarkText ?? ''}
                   onChange={(e) => setProject((p) => ({ ...p, watermarkText: e.target.value }))}
@@ -1238,6 +1656,27 @@ export const CanvasStudioTab: React.FC = () => {
                       </select>
                     </label>
                   </div>
+                  {selectedWidget.type === 'line_area' && (
+                    <label className="block space-y-1">
+                      <span className="dh-subtle">目标参考线 (留空隐藏，含 2σ 异常点 &amp; 3期预测)</span>
+                      <input
+                        type="number"
+                        value={selectedWidget.binding?.referenceLine ?? ''}
+                        onChange={(e) =>
+                          updateWidget(selectedWidget.id, {
+                            binding: {
+                              datasetId: activeDs.id,
+                              aggregation: selectedWidget.binding?.aggregation ?? 'sum',
+                              ...selectedWidget.binding,
+                              referenceLine: e.target.value === '' ? undefined : Number(e.target.value)
+                            }
+                          })
+                        }
+                        placeholder="如：50000"
+                        className="w-full h-7 px-2 dh-input font-mono"
+                      />
+                    </label>
+                  )}
                   {(selectedWidget.type === 'data_table' || selectedWidget.type === 'scroll_board') && (
                     <div className="flex items-center gap-3 pt-1 text-[11px]">
                       <label className="inline-flex items-center gap-1 cursor-pointer">
@@ -1329,6 +1768,24 @@ export const CanvasStudioTab: React.FC = () => {
               flexShrink: 0
             }}
           >
+            {project.headerText && (
+              <div
+                className="absolute top-2 left-6 right-6 z-[850] flex items-center justify-between text-xs pb-1 border-b pointer-events-none"
+                style={{ color: theme.muted, borderColor: theme.border }}
+              >
+                <span>{project.headerText}</span>
+                <span>{project.name}</span>
+              </div>
+            )}
+            {project.footerText && (
+              <div
+                className="absolute bottom-2 left-6 right-6 z-[850] flex items-center justify-between text-xs pt-1 border-t pointer-events-none"
+                style={{ color: theme.muted, borderColor: theme.border }}
+              >
+                <span>{project.footerText}</span>
+                <span>Page {activePageIdx + 1}</span>
+              </div>
+            )}
             {project.widgets.map((w) =>
               w.hidden ? null : (
                 <div
@@ -1341,6 +1798,7 @@ export const CanvasStudioTab: React.FC = () => {
                     theme={theme}
                     activeFilter={activeFilter}
                     onCrossFilter={setActiveFilter}
+                    onInspectData={(widget, rows) => setInspectedData({ title: widget.title, rows })}
                   />
                 </div>
               )
@@ -1352,6 +1810,274 @@ export const CanvasStudioTab: React.FC = () => {
           >
             <Minimize2 className="w-3.5 h-3.5" /> 退出演示 (Esc)
           </button>
+        </div>
+      )}
+
+      {/* Interactive EDA Statistical Summary & 2D Cross-Pivot Modal */}
+      {edaModalOpen && activeDs && edaReport && (
+        <div
+          onClick={() => setEdaModalOpen(false)}
+          className="fixed inset-0 z-[140] bg-black/65 flex items-center justify-center p-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-5xl max-h-[86vh] rounded-xl border dh-border-strong dh-surface shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b dh-border flex items-center justify-between">
+              <div>
+                <div className="font-semibold text-sm flex items-center gap-2">
+                  <BarChart3 className="w-4 h-4 text-emerald-400" />
+                  数据体检 (EDA) &amp; 二维交叉透视分析 — {activeDs.name}
+                </div>
+                <div className="text-[11px] dh-subtle mt-0.5">
+                  共 {activeDs.rows.length} 行 · {edaReport.columns.length} 列（自动计算均值 / 中位数 / P90 / 标准差 / Pearson 相关系数）
+                </div>
+              </div>
+              <button onClick={() => setEdaModalOpen(false)} className="p-1 rounded hover:bg-slate-500/20 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto p-4 space-y-4">
+              {/* Column EDA Table */}
+              <div>
+                <div className="font-semibold text-xs mb-2 text-emerald-400">1. 字段统计分布体检</div>
+                <div className="overflow-auto rounded-lg border dh-border">
+                  <table className="w-full text-[11px] border-collapse">
+                    <thead>
+                      <tr className="dh-elevated text-left border-b dh-border">
+                        <th className="px-2.5 py-1.5">字段</th>
+                        <th className="px-2.5 py-1.5">类型</th>
+                        <th className="px-2.5 py-1.5">缺失率</th>
+                        <th className="px-2.5 py-1.5">去重数</th>
+                        <th className="px-2.5 py-1.5">均值</th>
+                        <th className="px-2.5 py-1.5">中位数</th>
+                        <th className="px-2.5 py-1.5">P90</th>
+                        <th className="px-2.5 py-1.5">标准差</th>
+                        <th className="px-2.5 py-1.5">范围 / 高频值</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {edaReport.columns.map((c) => (
+                        <tr key={c.name} className="border-b dh-border hover:bg-slate-500/10">
+                          <td className="px-2.5 py-1.5 font-mono font-medium">{c.name}</td>
+                          <td className="px-2.5 py-1.5 dh-muted">{c.kind}</td>
+                          <td className="px-2.5 py-1.5 font-mono">{c.nullRatePct}%</td>
+                          <td className="px-2.5 py-1.5 font-mono">{c.distinctCount}</td>
+                          <td className="px-2.5 py-1.5 font-mono">{c.mean ?? '—'}</td>
+                          <td className="px-2.5 py-1.5 font-mono">{c.median ?? '—'}</td>
+                          <td className="px-2.5 py-1.5 font-mono">{c.p90 ?? '—'}</td>
+                          <td className="px-2.5 py-1.5 font-mono">{c.stdDev ?? '—'}</td>
+                          <td className="px-2.5 py-1.5 font-mono truncate max-w-[180px]">
+                            {c.min !== undefined ? `${c.min} ~ ${c.max}` : c.topValue ?? '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Pearson Correlations */}
+              {edaReport.correlations.length > 0 && (
+                <div>
+                  <div className="font-semibold text-xs mb-2 text-cyan-400">2. 指标相关性矩阵 (Pearson r)</div>
+                  <div className="flex flex-wrap gap-2">
+                    {edaReport.correlations.slice(0, 8).map((pair) => (
+                      <div
+                        key={`${pair.colA}-${pair.colB}`}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-mono ${
+                          Math.abs(pair.pearsonR) >= 0.7
+                            ? pair.pearsonR > 0
+                              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                              : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                            : 'dh-border dh-elevated dh-muted'
+                        }`}
+                      >
+                        {pair.colA} ↔ {pair.colB}: <b>r = {pair.pearsonR}</b>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* 2D Cross-Pivot Builder */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                  <span className="font-semibold text-xs text-violet-400">3. 二维交叉透视表 (Cross-Tab Pivot)</span>
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <select
+                      value={pivotRow || pivotTable?.rField || ''}
+                      onChange={(e) => setPivotRow(e.target.value)}
+                      className="h-7 px-1.5 dh-input"
+                      title="行维度"
+                    >
+                      {activeDs.columns.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          行：{c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={pivotCol || pivotTable?.cField || ''}
+                      onChange={(e) => setPivotCol(e.target.value)}
+                      className="h-7 px-1.5 dh-input"
+                      title="列维度"
+                    >
+                      {activeDs.columns.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          列：{c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={pivotVal || pivotTable?.vField || ''}
+                      onChange={(e) => setPivotVal(e.target.value)}
+                      className="h-7 px-1.5 dh-input"
+                      title="指标字段"
+                    >
+                      {activeDs.columns.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          值：{c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={pivotAgg}
+                      onChange={(e) => setPivotAgg(e.target.value as 'sum' | 'avg' | 'count')}
+                      className="h-7 px-1.5 dh-input"
+                    >
+                      <option value="sum">SUM</option>
+                      <option value="avg">AVG</option>
+                      <option value="count">COUNT</option>
+                    </select>
+                    {pivotTable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const exportRows = pivotTable.data.rowKeys.map((rk) => {
+                            const row: Record<string, SqlValue> = { [pivotTable.rField]: rk }
+                            pivotTable.data.colKeys.forEach((ck) => {
+                              row[ck] = pivotTable.data.cells[rk]?.[ck] ?? 0
+                            })
+                            row['行合计'] = pivotTable.data.rowTotals[rk] ?? 0
+                            return row
+                          })
+                          downloadCsv(`${activeDs.name}_透视表`, exportRows)
+                        }}
+                        className="h-7 px-2.5 rounded bg-violet-600 hover:bg-violet-500 text-white cursor-pointer"
+                      >
+                        导出 CSV
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {pivotTable && (
+                  <div className="overflow-auto rounded-lg border dh-border max-h-64">
+                    <table className="w-full text-[11px] border-collapse">
+                      <thead>
+                        <tr className="dh-elevated border-b dh-border">
+                          <th className="px-2.5 py-1.5 text-left sticky left-0 dh-elevated">
+                            {pivotTable.rField} \ {pivotTable.cField}
+                          </th>
+                          {pivotTable.data.colKeys.map((ck) => (
+                            <th key={ck} className="px-2.5 py-1.5 text-right font-mono">
+                              {ck}
+                            </th>
+                          ))}
+                          <th className="px-2.5 py-1.5 text-right font-semibold text-amber-400">行合计</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pivotTable.data.rowKeys.map((rk) => (
+                          <tr key={rk} className="border-b dh-border hover:bg-slate-500/10">
+                            <td className="px-2.5 py-1.5 font-medium">{rk}</td>
+                            {pivotTable.data.colKeys.map((ck) => (
+                              <td key={ck} className="px-2.5 py-1.5 text-right font-mono">
+                                {(pivotTable.data.cells[rk]?.[ck] ?? 0).toLocaleString()}
+                              </td>
+                            ))}
+                            <td className="px-2.5 py-1.5 text-right font-mono font-semibold text-amber-300">
+                              {(pivotTable.data.rowTotals[rk] ?? 0).toLocaleString()}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="dh-elevated font-semibold">
+                          <td className="px-2.5 py-1.5 text-amber-400">列合计</td>
+                          {pivotTable.data.colKeys.map((ck) => (
+                            <td key={ck} className="px-2.5 py-1.5 text-right font-mono text-amber-300">
+                              {(pivotTable.data.colTotals[ck] ?? 0).toLocaleString()}
+                            </td>
+                          ))}
+                          <td className="px-2.5 py-1.5 text-right font-mono text-emerald-400">
+                            {pivotTable.data.grandTotal.toLocaleString()}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Underlying Widget Data Inspector Modal + 1-Click CSV Export */}
+      {inspectedData && (
+        <div
+          onClick={() => setInspectedData(null)}
+          className="fixed inset-0 z-[145] bg-black/65 flex items-center justify-center p-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl max-h-[80vh] rounded-xl border dh-border-strong dh-surface shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b dh-border flex items-center justify-between">
+              <div className="font-semibold text-sm">
+                📋 底层明细数据 — {inspectedData.title} ({inspectedData.rows.length} 行)
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadCsv(inspectedData.title, inspectedData.rows)}
+                  className="h-7 px-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" /> 导出 CSV
+                </button>
+                <button onClick={() => setInspectedData(null)} className="p-1 rounded hover:bg-slate-500/20 cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto p-3">
+              {inspectedData.rows.length === 0 ? (
+                <div className="text-center py-8 dh-subtle">当前筛选条件下无明细数据</div>
+              ) : (
+                <table className="w-full text-[11px] border-collapse">
+                  <thead>
+                    <tr className="dh-elevated border-b dh-border text-left">
+                      {Object.keys(inspectedData.rows[0]).map((col) => (
+                        <th key={col} className="px-2.5 py-1.5 font-mono">
+                          {col}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {inspectedData.rows.slice(0, 200).map((row, idx) => (
+                      <tr key={idx} className="border-b dh-border hover:bg-slate-500/10">
+                        {Object.keys(inspectedData.rows[0]).map((col) => (
+                          <td key={col} className="px-2.5 py-1 font-mono truncate max-w-[200px]">
+                            {row[col] === null || row[col] === undefined ? '' : String(row[col])}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
