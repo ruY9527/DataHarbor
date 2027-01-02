@@ -84,6 +84,7 @@ export const TopBar: React.FC = () => {
     openQueryBuilderTab,
     openLabTab,
     openFrontierTab,
+    openCanvasTab,
     openDesignerTab,
     openExportModal,
     setModal,
@@ -336,6 +337,12 @@ export const TopBar: React.FC = () => {
           )}
         </div>
 
+        <RibbonBtn
+          icon={<BarChart3 className="w-[18px] h-[18px] text-fuchsia-400" />}
+          label="大屏/报表"
+          title="DataHarbor Canvas Studio — 零代码拖拽大屏与精美报表设计器"
+          onClick={() => openCanvasTab()}
+        />
         <RibbonBtn
           icon={<Boxes className="w-[18px] h-[18px] text-violet-400" />}
           label={t(settings.locale, 'featureHub')}

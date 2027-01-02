@@ -26,6 +26,7 @@ import { ProToolsService } from './core/pro-tools-service'
 import { V4LabService } from './core/v4-lab-service'
 import { V5FrontierService } from './core/v5-frontier-service'
 import { V6EnterpriseService } from './core/v6-enterprise-service'
+import { CanvasService } from './core/canvas-service'
 import { registerIpcHandlers } from './ipc'
 
 let mainWindow: BrowserWindow | null = null
@@ -134,6 +135,7 @@ app.whenReady().then(() => {
   const v4Lab = new V4LabService(connections)
   const v5Frontier = new V5FrontierService(connections)
   const v6Enterprise = new V6EnterpriseService()
+  const canvas = new CanvasService(store)
 
   registerIpcHandlers({
     store,
@@ -157,6 +159,7 @@ app.whenReady().then(() => {
     v4Lab,
     v5Frontier,
     v6Enterprise,
+    canvas,
     portableMode,
     getWindow: () => mainWindow
   })

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { CanvasDataset, CanvasProject, CanvasThemeId } from '@shared/canvas-types'
 import { DEFAULT_DB_PORTS } from '@shared/db-registry'
 import { IPC_CHANNELS } from '@shared/ipc-channels'
 import type {
@@ -64,6 +65,7 @@ import type { ProToolsService } from '../core/pro-tools-service'
 import type { V4LabService } from '../core/v4-lab-service'
 import type { V5FrontierService } from '../core/v5-frontier-service'
 import type { V6EnterpriseService, XinchuangDialect } from '../core/v6-enterprise-service'
+import type { CanvasService } from '../core/canvas-service'
 import {
   buildOfflineHtmlSnapshot,
   buildRedisNamespaceTree,
@@ -106,6 +108,7 @@ export interface AppContext {
   v4Lab: V4LabService
   v5Frontier: V5FrontierService
   v6Enterprise: V6EnterpriseService
+  canvas: CanvasService
   portableMode: boolean
   getWindow: () => BrowserWindow | null
 }
@@ -1356,4 +1359,33 @@ export function registerIpcHandlers(ctx: AppContext): void {
   )
   ipcMain.handle(IPC_CHANNELS.DCL_LIST_USERS, (_e, connectionId) => ctx.metaTools.listUsers(connectionId))
   ipcMain.handle(IPC_CHANNELS.DCL_EXECUTE, (_e, connectionId, sql) => ctx.metaTools.executeDcl(connectionId, sql))
+
+  // ---- DataHarbor Canvas Studio ----
+  ipcMain.handle(IPC_CHANNELS.CANVAS_LIST, () => ctx.canvas.listProjects())
+  ipcMain.handle(IPC_CHANNELS.CANVAS_SAVE, (_e, project: CanvasProject) => ctx.canvas.saveProject(project))
+  ipcMain.handle(IPC_CHANNELS.CANVAS_DELETE, (_e, id: string) => ctx.canvas.deleteProject(id))
+  ipcMain.handle(IPC_CHANNELS.CANVAS_EXPORT_HTML, async (_e, project: CanvasProject) => {
+    const win = ctx.getWindow()
+    const safeName = (project.name || 'dataharbor-screen').replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '_')
+    const res = await dialog.showSaveDialog(win ?? undefined!, {
+      title: 'Export Standalone Offline Interactive HTML Screen',
+      defaultPath: `${safeName}.html`,
+      filters: [{ name: 'Interactive HTML Screen', extensions: ['html'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    const html = ctx.canvas.buildStandaloneInteractiveHtml(project)
+    writeFileSync(res.filePath, html, 'utf8')
+    return { filePath: res.filePath, sizeBytes: Buffer.byteLength(html, 'utf8') }
+  })
+  ipcMain.handle(IPC_CHANNELS.CANVAS_AI_GENERATE, (_e, prompt: string, dataset: CanvasDataset, themeId: CanvasThemeId) =>
+    ctx.canvas.generateAiLayout(prompt, dataset, themeId)
+  )
+  ipcMain.handle(IPC_CHANNELS.CANVAS_LAN_SHARE, async (_e, project: CanvasProject) => {
+    const status = ctx.httpServer.getStatus()
+    if (!status.running) {
+      await ctx.httpServer.start(ctx.store.getSettings().httpServerPort || 17890)
+    }
+    const html = ctx.canvas.buildStandaloneInteractiveHtml(project)
+    return ctx.httpServer.registerSharedScreen(project.id || 'live', html)
+  })
 }

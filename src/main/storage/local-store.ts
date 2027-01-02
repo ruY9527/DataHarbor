@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
+import type { CanvasProject } from '@shared/canvas-types'
 import { DEFAULT_DB_PORTS } from '@shared/db-registry'
 import type {
   AiConfig,
@@ -337,6 +338,16 @@ export class LocalStore {
         name TEXT NOT NULL,
         description TEXT NOT NULL DEFAULT '',
         steps_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS canvas_projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'screen',
+        theme_id TEXT NOT NULL DEFAULT 'cyber-command',
+        project_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
     `)
@@ -1497,5 +1508,42 @@ export class LocalStore {
       )
       .run(id, rb.name, rb.description, JSON.stringify(rb.steps), updatedAt)
     return { id, ...rb, updatedAt }
+  }
+
+  // ---- DataHarbor Canvas Studio Projects ----
+  listCanvasProjects(): CanvasProject[] {
+    const rows = this.db.prepare('SELECT project_json FROM canvas_projects ORDER BY updated_at DESC').all() as {
+      project_json: string
+    }[]
+    return rows
+      .map((r) => safeJsonParse<CanvasProject>(r.project_json))
+      .filter((p): p is CanvasProject => Boolean(p))
+  }
+
+  saveCanvasProject(project: CanvasProject): CanvasProject {
+    const now = Date.now()
+    const saved: CanvasProject = {
+      ...project,
+      id: project.id || randomUUID(),
+      createdAt: project.createdAt || now,
+      updatedAt: now
+    }
+    this.db
+      .prepare(
+        `INSERT INTO canvas_projects (id, name, mode, theme_id, project_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name=excluded.name,
+           mode=excluded.mode,
+           theme_id=excluded.theme_id,
+           project_json=excluded.project_json,
+           updated_at=excluded.updated_at`
+      )
+      .run(saved.id, saved.name, saved.mode, saved.themeId, JSON.stringify(saved), saved.createdAt, saved.updatedAt)
+    return saved
+  }
+
+  deleteCanvasProject(id: string): void {
+    this.db.prepare('DELETE FROM canvas_projects WHERE id = ?').run(id)
   }
 }

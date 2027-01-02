@@ -21,6 +21,7 @@ export class StandaloneHttpServer {
   private readonly connections: ConnectionManager
   private readonly executor: QueryExecutor
   private readonly store: HttpServerConfigProvider
+  private readonly sharedScreens = new Map<string, { html: string; token: string; createdAt: number }>()
 
   constructor(
     connections: ConnectionManager,
@@ -95,7 +96,30 @@ export class StandaloneHttpServer {
     return JSON.parse(raw) as Record<string, unknown>
   }
 
+  registerSharedScreen(id: string, html: string): { url: string; token: string } {
+    const token = crypto.randomBytes(6).toString('hex')
+    this.sharedScreens.set(id, { html, token, createdAt: Date.now() })
+    return {
+      url: `http://127.0.0.1:${this.port}/canvas/${encodeURIComponent(id)}?token=${token}`,
+      token
+    }
+  }
+
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${this.port}`)
+    if (req.method === 'GET' && parsedUrl.pathname.startsWith('/canvas/')) {
+      const screenId = decodeURIComponent(parsedUrl.pathname.slice('/canvas/'.length))
+      const token = parsedUrl.searchParams.get('token') || ''
+      const entry = this.sharedScreens.get(screenId)
+      if (!entry || entry.token !== token) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+        res.end('Canvas screen not found or invalid token.')
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(entry.html)
+      return
+    }
     const url = new URL(req.url || '/', `http://127.0.0.1:${this.port}`)
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {

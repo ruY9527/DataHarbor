@@ -501,6 +501,15 @@ const api: DataHarborApi = {
     listUsers: (connectionId) => ipcRenderer.invoke(IPC_CHANNELS.DCL_LIST_USERS, connectionId),
     executeDcl: (connectionId, sql) => ipcRenderer.invoke(IPC_CHANNELS.DCL_EXECUTE, connectionId, sql)
   },
+  canvas: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_LIST),
+    save: (project) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_SAVE, project),
+    delete: (id) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_DELETE, id),
+    exportHtml: (project) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_EXPORT_HTML, project),
+    aiGenerate: (prompt, dataset, themeId) =>
+      ipcRenderer.invoke(IPC_CHANNELS.CANVAS_AI_GENERATE, prompt, dataset, themeId),
+    lanShare: (project) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_LAN_SHARE, project)
+  },
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: ConnectionStatusInfo): void => {
       callback(status)

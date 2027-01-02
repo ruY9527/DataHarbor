@@ -303,7 +303,15 @@ export const IPC_CHANNELS = {
   OBJ_MANAGE_ACTION: 'obj:manageAction',
   DB_MANAGE_ACTION: 'db:manageAction',
   DCL_LIST_USERS: 'dcl:listUsers',
-  DCL_EXECUTE: 'dcl:execute'
+  DCL_EXECUTE: 'dcl:execute',
+
+  // DataHarbor Canvas Studio (No-Code Big Screen & Report Builder)
+  CANVAS_LIST: 'canvas:list',
+  CANVAS_SAVE: 'canvas:save',
+  CANVAS_DELETE: 'canvas:delete',
+  CANVAS_EXPORT_HTML: 'canvas:exportHtml',
+  CANVAS_AI_GENERATE: 'canvas:aiGenerate',
+  CANVAS_LAN_SHARE: 'canvas:lanShare'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]

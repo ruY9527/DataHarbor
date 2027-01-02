@@ -40,6 +40,7 @@ import { ProStudioTab } from './components/tools/ProStudioTab'
 import { QueryBuilderTab } from './components/tools/QueryBuilderTab'
 import { LabSuiteTab } from './components/tools/LabSuiteTab'
 import { FrontierHubTab } from './components/tools/FrontierHubTab'
+import { CanvasStudioTab } from './components/canvas/CanvasStudioTab'
 import { FeatureHubModal } from './components/tools/FeatureHubModal'
 import { V6EnterpriseModal } from './components/tools/V6EnterpriseModal'
 import { GlobalModals } from './components/tools/Modals'
@@ -62,7 +63,8 @@ const TAB_ICON: Record<TabType, React.ReactNode> = {
   pro: <Wrench className="w-3.5 h-3.5 text-violet-400 shrink-0" />,
   qbuilder: <Table2 className="w-3.5 h-3.5 text-pink-400 shrink-0" />,
   lab: <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />,
-  frontier: <Share2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+  frontier: <Share2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />,
+  canvas: <BarChart3 className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
 }
 
 /** O017: Built-in high-contrast Dangerous SQL Confirmation Modal */
@@ -584,6 +586,8 @@ export const App: React.FC = () => {
               <LabSuiteTab />
             ) : activeTab.tabType === 'frontier' ? (
               <FrontierHubTab />
+            ) : activeTab.tabType === 'canvas' ? (
+              <CanvasStudioTab />
             ) : (
               <SchemaDiffTab />
             )}

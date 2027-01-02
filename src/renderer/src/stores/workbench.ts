@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { CanvasDataset } from '@shared/canvas-types'
 import type {
   AiAssistMode,
   AiConfig,
@@ -164,6 +165,7 @@ interface WorkbenchState {
   appLocked: boolean
   pendingToolTable: string | null
   pendingAnalyticsSubtab: string | null
+  pendingCanvasDataset: CanvasDataset | null
 
   // Actions
   init: () => Promise<void>
@@ -200,6 +202,8 @@ interface WorkbenchState {
   openQueryBuilderTab: (tableName?: string) => void
   openLabTab: () => void
   openFrontierTab: () => void
+  openCanvasTab: (dataset?: CanvasDataset) => void
+  clearPendingCanvasDataset: () => void
   restoreWorkspace: (ws: WorkspaceSnapshot) => void
   closeTab: (id: string) => void
   closeOtherTabs: (id: string) => void
@@ -311,6 +315,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   appLocked: false,
   pendingToolTable: null,
   pendingAnalyticsSubtab: null,
+  pendingCanvasDataset: null,
 
   init: async () => {
     window.api.onConnectionStatus((status) => {
@@ -904,6 +909,34 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }))
     get().persistTabs()
   },
+
+  openCanvasTab: (dataset) => {
+    if (dataset) set({ pendingCanvasDataset: dataset })
+    const existing = get().tabs.find((t) => t.tabType === 'canvas')
+    if (existing) {
+      set({ activeTabId: existing.id })
+      return
+    }
+    const tab: TabRecord = {
+      id: genId('canvas'),
+      connectionId: get().activeConnectionId,
+      databaseName: get().activeDatabase,
+      title: 'Canvas 大屏/报表',
+      tabType: 'canvas',
+      sqlContent: '',
+      cursorPos: 0,
+      sortOrder: get().tabs.length,
+      updatedAt: Date.now()
+    }
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      tabRuntime: { ...s.tabRuntime, [tab.id]: { ...DEFAULT_RUNTIME } }
+    }))
+    get().persistTabs()
+  },
+
+  clearPendingCanvasDataset: () => set({ pendingCanvasDataset: null }),
 
   restoreWorkspace: (ws) => {
     // O008: Guard unsaved dirty cells or unsaved local SQL edits before overwriting tabs

@@ -1,3 +1,5 @@
+import type { CanvasDataset, CanvasProject, CanvasThemeId } from './canvas-types'
+
 export type DbType =
   // 1. Relational & Enterprise / Domestic (14)
   | 'mysql'
@@ -416,6 +418,7 @@ export type TabType =
   | 'qbuilder'
   | 'lab'
   | 'frontier'
+  | 'canvas'
 
 export interface TabRecord {
   id: string
@@ -1874,6 +1877,14 @@ export interface DataHarborApi {
     manageDatabase: (connectionId: string, action: 'create_db' | 'drop_db' | 'create_schema' | 'drop_schema', name: string, options?: { database?: string; charset?: string; collation?: string; owner?: string }) => Promise<{ sql: string; message: string }>
     listUsers: (connectionId: string) => Promise<{ name: string; host?: string; isSuperuser?: boolean; locked?: boolean; plugin?: string; grants?: string[] }[]>
     executeDcl: (connectionId: string, sql: string) => Promise<{ sql: string; message: string }>
+  }
+  canvas: {
+    list: () => Promise<CanvasProject[]>
+    save: (project: CanvasProject) => Promise<CanvasProject>
+    delete: (id: string) => Promise<void>
+    exportHtml: (project: CanvasProject) => Promise<{ filePath: string; sizeBytes: number } | null>
+    aiGenerate: (prompt: string, dataset: CanvasDataset, themeId: CanvasThemeId) => Promise<CanvasProject>
+    lanShare: (project: CanvasProject) => Promise<{ url: string; token: string }>
   }
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => () => void
   onScriptProgress?: (callback: (ev: ScriptProgressEvent) => void) => () => void

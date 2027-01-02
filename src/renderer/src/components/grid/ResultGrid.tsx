@@ -37,6 +37,7 @@ import { cn, formatCsvFromRows } from '../../lib/utils'
 import { computeSelectionStats, maskCellValue, formatRowsForClipboard } from '../../lib/data-helpers'
 import { decodeTimestampOrSnowflake, formatCellUnit } from '../../lib/sql-refactor'
 import { exportRowsToLatex, exportRowsToJira } from '../../lib/v4-engines'
+import { buildDatasetFromRows } from '../canvas/canvas-themes'
 
 interface Props {
   tab: TabRecord
@@ -70,6 +71,7 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
     updateTabRuntime,
     fetchTabPage,
     openExportModal,
+    openCanvasTab,
     openAiWithContext,
     addMessage,
     pushToast,
@@ -887,6 +889,22 @@ export const ResultGrid: React.FC<Props> = ({ tab }) => {
             title="Save Read-Only HTML Snapshot (F182)"
           >
             HTML
+          </button>
+
+          <button
+            onClick={() => {
+              if (!result || result.rows.length === 0) return
+              const ds = buildDatasetFromRows(
+                tab.tableName || tab.title.replace(/\.sql$/i, '') || '查询结果',
+                result.rows,
+                { sourceSql: result.executedSql, connectionId: tab.connectionId ?? undefined, database: tab.databaseName }
+              )
+              openCanvasTab(ds)
+            }}
+            className="h-6 px-2 rounded bg-fuchsia-600/20 border border-fuchsia-500/40 text-fuchsia-300 hover:bg-fuchsia-600/30 inline-flex items-center gap-1 cursor-pointer"
+            title="将当前查询结果一键生成炫酷大屏 / 精美报表"
+          >
+            ✨ 生成大屏
           </button>
 
           <button
