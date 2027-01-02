@@ -11,10 +11,11 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search'
 import { autocompletion, completionKeymap, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
-import { sql as sqlLang, MySQL, PostgreSQL, SQLite } from '@codemirror/lang-sql'
+import { sql as sqlLang, MySQL, PostgreSQL, SQLite, MSSQL, PLSQL, StandardSQL } from '@codemirror/lang-sql'
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark'
 import { format as formatSql } from 'sql-formatter'
+import { getEngineSpec } from '@shared/db-registry'
 import {
   Play,
   Square,
@@ -61,15 +62,77 @@ const lightEditorTheme = EditorView.theme(
 )
 
 function getDialect(dbType?: DbType) {
-  if (dbType === 'mysql' || dbType === 'mariadb' || dbType === 'tidb') return MySQL
-  if (dbType === 'postgres' || dbType === 'supabase' || dbType === 'neon') return PostgreSQL
-  return SQLite
+  if (!dbType) return StandardSQL
+  if (dbType === 'mssql') return MSSQL
+  if (dbType === 'oracle' || dbType === 'dameng') return PLSQL
+  const family = getEngineSpec(dbType).protocolFamily
+  if (family === 'mysql' || family === 'clickhouse') return MySQL
+  if (family === 'postgres') return PostgreSQL
+  if (family === 'sqlite' || family === 'duckdb') return SQLite
+  return StandardSQL
 }
 
-function getFormatterLang(dbType?: DbType): 'sql' | 'mysql' | 'postgresql' | 'sqlite' {
-  if (dbType === 'mysql' || dbType === 'mariadb' || dbType === 'tidb') return 'mysql'
-  if (dbType === 'postgres' || dbType === 'supabase' || dbType === 'neon') return 'postgresql'
-  return 'sqlite'
+function getFormatterLang(dbType?: DbType): 'sql' | 'mysql' | 'postgresql' | 'sqlite' | 'tsql' | 'plsql' {
+  if (!dbType) return 'sql'
+  if (dbType === 'mssql') return 'tsql'
+  if (dbType === 'oracle' || dbType === 'dameng') return 'plsql'
+  const family = getEngineSpec(dbType).protocolFamily
+  if (family === 'mysql' || family === 'clickhouse') return 'mysql'
+  if (family === 'postgres') return 'postgresql'
+  if (family === 'sqlite' || family === 'duckdb') return 'sqlite'
+  return 'sql'
+}
+
+const SQL_FUNCTION_COMPLETIONS = [
+  { label: 'COUNT(*)', type: 'function', detail: 'Aggregate row count' },
+  { label: 'SUM()', type: 'function', apply: 'SUM()', detail: 'Aggregate sum' },
+  { label: 'AVG()', type: 'function', apply: 'AVG()', detail: 'Aggregate average' },
+  { label: 'COALESCE()', type: 'function', detail: 'First non-null value' },
+  { label: 'ROW_NUMBER() OVER ()', type: 'function', detail: 'Window row number' },
+  { label: 'RANK() OVER ()', type: 'function', detail: 'Window rank' },
+  { label: 'DENSE_RANK() OVER ()', type: 'function', detail: 'Window dense rank' },
+  { label: 'LAG() OVER ()', type: 'function', detail: 'Previous row value' },
+  { label: 'LEAD() OVER ()', type: 'function', detail: 'Next row value' },
+  { label: 'DATE_TRUNC()', type: 'function', detail: 'Truncate timestamp' },
+  { label: 'GROUP_CONCAT()', type: 'function', detail: 'Concatenate group values' },
+  { label: 'STRING_AGG()', type: 'function', detail: 'PG string aggregation' },
+  { label: 'JSON_EXTRACT()', type: 'function', detail: 'Extract JSON path' },
+  { label: 'CASE WHEN  THEN  ELSE  END', type: 'keyword', detail: 'Conditional expression' },
+  { label: 'WITH cte AS (\n  SELECT *\n)\nSELECT * FROM cte;', type: 'keyword', detail: 'CTE template' }
+]
+
+const REDIS_COMMAND_COMPLETIONS = [
+  'GET', 'SET', 'SETEX', 'DEL', 'EXISTS', 'EXPIRE', 'TTL', 'PTTL', 'TYPE',
+  'SCAN', 'KEYS', 'HGET', 'HSET', 'HGETALL', 'HDEL', 'LPUSH', 'RPUSH', 'LRANGE',
+  'SADD', 'SMEMBERS', 'ZADD', 'ZRANGE', 'INCR', 'DECR', 'MGET', 'MSET',
+  'INFO', 'DBSIZE', 'CLIENT LIST', 'CONFIG GET', 'SLOWLOG GET 10'
+].map((cmd) => ({ label: cmd, type: 'keyword', detail: 'Redis Command' }))
+
+const CLICKHOUSE_COMPLETIONS = [
+  { label: 'toStartOfHour()', type: 'function', detail: 'ClickHouse time bucket' },
+  { label: 'toStartOfDay()', type: 'function', detail: 'ClickHouse day bucket' },
+  { label: 'uniqExact()', type: 'function', detail: 'Exact distinct count' },
+  { label: 'argMax()', type: 'function', detail: 'Value at max key' },
+  { label: 'quantile(0.95)()', type: 'function', detail: 'P95 quantile' },
+  { label: 'FORMAT JSON', type: 'keyword', detail: 'ClickHouse JSON output' },
+  { label: 'FINAL', type: 'keyword', detail: 'ReplacingMergeTree deduplicate' }
+]
+
+/** Parse `FROM table [AS] alias` and `JOIN table [AS] alias` pairs for `alias.` column autocomplete */
+function extractTableAliases(doc: string): Map<string, string> {
+  const map = new Map<string, string>()
+  const re = /\b(?:FROM|JOIN)\s+(?:[`"\w]+\.)?[`"]?([a-zA-Z_][a-zA-Z0-9_]*)[`"]?(?:\s+(?:AS\s+)?([a-zA-Z_][a-zA-Z0-9_]*))?/gi
+  const reserved = new Set(['WHERE', 'ON', 'SET', 'GROUP', 'ORDER', 'LIMIT', 'INNER', 'LEFT', 'RIGHT', 'FULL', 'CROSS', 'JOIN', 'UNION', 'HAVING', 'VALUES'])
+  let m: RegExpExecArray | null
+  while ((m = re.exec(doc)) !== null) {
+    const table = m[1]
+    const alias = m[2]
+    if (alias && !reserved.has(alias.toUpperCase())) {
+      map.set(alias.toLowerCase(), table)
+    }
+    map.set(table.toLowerCase(), table)
+  }
+  return map
 }
 
 /** O034: Extract the single SQL statement enclosing the cursor offset */
@@ -218,6 +281,55 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
       }
     })
 
+    // Alias-aware column completion: `SELECT u.` -> columns of `users`
+    const aliasColumnCompletion = (context: CompletionContext): CompletionResult | null => {
+      const before = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z0-9_]*$/)
+      if (!before) return null
+      const dotIdx = before.text.indexOf('.')
+      const prefix = before.text.slice(0, dotIdx).toLowerCase()
+      const aliases = extractTableAliases(context.state.doc.toString())
+      const resolvedTable = aliases.get(prefix)
+      if (!resolvedTable) return null
+      const matchedKey = Object.keys(schemaRef.current.tables).find(
+        (t) => t.toLowerCase() === resolvedTable.toLowerCase()
+      )
+      if (!matchedKey) return null
+      const cols = schemaRef.current.tables[matchedKey] ?? []
+      if (cols.length === 0) return null
+      return {
+        from: before.from + dotIdx + 1,
+        options: cols.map((col) => ({
+          label: col,
+          type: 'property',
+          detail: `${matchedKey}`,
+          boost: 5
+        }))
+      }
+    }
+
+    // Dialect functions, snippets & Redis/ClickHouse commands
+    const dialectHelperCompletion = (context: CompletionContext): CompletionResult | null => {
+      const word = context.matchBefore(/[a-zA-Z_][a-zA-Z0-9_]*$/)
+      if (!word && !context.explicit) return null
+      const from = word ? word.from : context.pos
+      const family = conn?.dbType ? getEngineSpec(conn.dbType).protocolFamily : 'sqlite'
+      if (family === 'redis') {
+        return { from, options: REDIS_COMMAND_COMPLETIONS }
+      }
+      const baseOpts =
+        family === 'clickhouse'
+          ? [...SQL_FUNCTION_COMPLETIONS, ...CLICKHOUSE_COMPLETIONS]
+          : SQL_FUNCTION_COMPLETIONS
+      // Also surface live table & column names at high priority when schema is loaded
+      const tableOpts = Object.keys(schemaRef.current.tables).map((tbl) => ({
+        label: tbl,
+        type: 'class',
+        detail: `table (${schemaRef.current.tables[tbl]?.length ?? 0} cols)`,
+        boost: 4
+      }))
+      return { from, options: [...tableOpts, ...baseOpts] }
+    }
+
     const state = EditorState.create({
       doc: tab.sqlContent,
       extensions: [
@@ -226,7 +338,13 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
         highlightActiveLine(),
         history(),
         highlightSelectionMatches(),
-        autocompletion({ override: [fkJoinCompletion] }),
+        // IMPORTANT: Do NOT use `override` here — `override` disables built-in @codemirror/lang-sql keyword/schema completions!
+        autocompletion({ activateOnTyping: true, maxRenderedOptions: 40 }),
+        EditorState.languageData.of(() => [
+          { autocomplete: fkJoinCompletion },
+          { autocomplete: aliasColumnCompletion },
+          { autocomplete: dialectHelperCompletion }
+        ]),
         tableHoverExtension,
         EditorState.readOnly.of(readOnly),
         themeCompRef.current.of([
@@ -277,30 +395,45 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
     const view = new EditorView({ state, parent: containerRef.current })
     viewRef.current = view
 
-    if (tab.connectionId && tab.databaseName) {
-      void window.api.metadata
-        .autocomplete(tab.connectionId, tab.databaseName, tab.schemaName)
-        .then((schemaData) => {
-          schemaRef.current = schemaData
-          if (!viewRef.current) return
-          viewRef.current.dispatch({
-            effects: sqlCompRef.current.reconfigure(
-              sqlLang({
-                dialect: getDialect(conn?.dbType),
-                schema: schemaData.tables
-              })
-            )
-          })
-        })
-        .catch(() => undefined)
-    }
-
     return () => {
       view.destroy()
       viewRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id, readOnly])
+
+  // Reactive autocomplete schema + dialect refresh whenever connection/database/schema changes
+  useEffect(() => {
+    if (!viewRef.current) return
+    viewRef.current.dispatch({
+      effects: sqlCompRef.current.reconfigure(
+        sqlLang({
+          dialect: getDialect(conn?.dbType),
+          schema: schemaRef.current.tables
+        })
+      )
+    })
+    if (!tab.connectionId || !tab.databaseName) return
+    let cancelled = false
+    void window.api.metadata
+      .autocomplete(tab.connectionId, tab.databaseName, tab.schemaName)
+      .then((schemaData) => {
+        if (cancelled || !viewRef.current) return
+        schemaRef.current = schemaData
+        viewRef.current.dispatch({
+          effects: sqlCompRef.current.reconfigure(
+            sqlLang({
+              dialect: getDialect(conn?.dbType),
+              schema: schemaData.tables
+            })
+          )
+        })
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [tab.id, tab.connectionId, tab.databaseName, tab.schemaName, conn?.dbType])
 
   useEffect(() => {
     if (!viewRef.current) return
