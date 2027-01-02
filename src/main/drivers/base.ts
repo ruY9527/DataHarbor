@@ -117,6 +117,49 @@ export function isReadOnlySql(sql: string): boolean {
   return true
 }
 
+export interface ParsedServerVersion {
+  raw: string
+  major: number
+  minor: number
+  patch: number
+  flavor: string
+}
+
+/** Parse server version string across MySQL/MariaDB/TiDB/PG/ClickHouse/ES/Redis/SQLite */
+export function parseServerVersion(raw: string): ParsedServerVersion {
+  const cleaned = raw.trim()
+  const lower = cleaned.toLowerCase()
+  let flavor = 'generic'
+  if (lower.includes('mariadb')) flavor = 'mariadb'
+  else if (lower.includes('tidb')) flavor = 'tidb'
+  else if (lower.includes('oceanbase')) flavor = 'oceanbase'
+  else if (lower.includes('starrocks')) flavor = 'starrocks'
+  else if (lower.includes('doris')) flavor = 'doris'
+  else if (lower.includes('cockroach')) flavor = 'cockroachdb'
+  else if (lower.includes('kingbase')) flavor = 'kingbase'
+  else if (lower.includes('opengauss')) flavor = 'opengauss'
+  else if (lower.includes('redshift')) flavor = 'redshift'
+  else if (lower.includes('opensearch')) flavor = 'opensearch'
+  else if (lower.includes('valkey')) flavor = 'valkey'
+  else if (lower.includes('dragonfly')) flavor = 'dragonfly'
+
+  const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(cleaned)
+  return {
+    raw: cleaned,
+    major: m ? Number(m[1]) : 0,
+    minor: m ? Number(m[2]) : 0,
+    patch: m && m[3] ? Number(m[3]) : 0,
+    flavor
+  }
+}
+
+export function isVersionAtLeast(v: ParsedServerVersion | null, major: number, minor = 0, patch = 0): boolean {
+  if (!v || v.major === 0) return true // unknown version -> optimistic default
+  if (v.major !== major) return v.major > major
+  if (v.minor !== minor) return v.minor > minor
+  return v.patch >= patch
+}
+
 export function isSelectLikeSql(sql: string): boolean {
   const cleaned = sql
     .replace(/--.*$/gm, '')
@@ -133,6 +176,32 @@ export function hasExplicitLimit(sql: string): boolean {
     .trim()
     .replace(/;+$/, '')
   return /\bLIMIT\s+\d+/i.test(cleaned) || /\bFETCH\s+(FIRST|NEXT)\s+\d+/i.test(cleaned)
+}
+
+/**
+ * Safely apply a row limit to SELECT/WITH queries without wrapping in a subquery
+ * (subquery wrapping breaks duplicate JOIN column names like `SELECT a.id, b.id FROM a JOIN b`
+ * and fails on SHOW/DESCRIBE/EXPLAIN/PRAGMA/FOR UPDATE/FORMAT clauses).
+ */
+export function applySafeLimit(
+  sql: string,
+  limit?: number,
+  allowUnsafe?: boolean
+): { sql: string; limitApplied?: number } {
+  if (allowUnsafe || !limit || limit <= 0 || !isSelectLikeSql(sql) || hasExplicitLimit(sql)) {
+    return { sql }
+  }
+  const stripped = sql.trim().replace(/;+\s*$/, '')
+  // Do not mutate queries with locking, outfile, or trailing ClickHouse FORMAT clauses
+  if (/\b(FOR\s+UPDATE|FOR\s+SHARE|LOCK\s+IN\s+SHARE\s+MODE|INTO\s+OUTFILE|INTO\s+DUMPFILE)\b/i.test(stripped)) {
+    return { sql }
+  }
+  const formatMatch = /(\s+FORMAT\s+\w+)\s*$/i.exec(stripped)
+  if (formatMatch) {
+    const beforeFormat = stripped.slice(0, formatMatch.index)
+    return { sql: `${beforeFormat} LIMIT ${limit + 1}${formatMatch[1]}`, limitApplied: limit }
+  }
+  return { sql: `${stripped} LIMIT ${limit + 1}`, limitApplied: limit }
 }
 
 /** F031: Smart SQL statement splitter supporting strings, comments, and DELIMITER */

@@ -18,14 +18,17 @@ import type {
   TableSchema
 } from '@shared/types'
 import {
+  applySafeLimit,
   bindSqlParameters,
   buildStandardMutationSql,
-  hasExplicitLimit,
   isSelectLikeSql,
+  isVersionAtLeast,
   normalizeSqlValue,
+  parseServerVersion,
   qualifyTable,
   quoteIdent,
-  type DbDriver
+  type DbDriver,
+  type ParsedServerVersion
 } from './base'
 
 interface ClickHouseJsonResponse {
@@ -42,6 +45,7 @@ export class ClickHouseDriver implements DbDriver {
   readonly type = 'clickhouse' as const
   private config: ConnectionConfig | null = null
   private password = ''
+  private serverVersion: ParsedServerVersion | null = null
 
   capabilities(): DriverCapabilities {
     return {
@@ -125,6 +129,7 @@ export class ClickHouseDriver implements DbDriver {
     const raw = await this.httpQuery('SELECT version() AS ver', undefined, true)
     const parsed = JSON.parse(raw) as ClickHouseJsonResponse
     const ver = String(parsed.data?.[0]?.ver ?? 'ClickHouse')
+    this.serverVersion = parseServerVersion(ver)
     return { version: `ClickHouse ${ver}`, latencyMs: Date.now() - start }
   }
 
@@ -140,9 +145,24 @@ export class ClickHouseDriver implements DbDriver {
   }
 
   async listObjects(db: string): Promise<ObjectMeta[]> {
-    const raw = await this.httpQuery(
-      `SELECT name, engine, total_rows, comment FROM system.tables WHERE database = '${db.replace(/'/g, "''")}' ORDER BY name`
-    )
+    const escDb = db.replace(/'/g, "''")
+    let raw: string
+    if (isVersionAtLeast(this.serverVersion, 20, 3)) {
+      try {
+        raw = await this.httpQuery(
+          `SELECT name, engine, total_rows, comment FROM system.tables WHERE database = '${escDb}' ORDER BY name`
+        )
+      } catch {
+        // Fallback for older ClickHouse (< 20.3) without `total_rows` column
+        raw = await this.httpQuery(
+          `SELECT name, engine, comment FROM system.tables WHERE database = '${escDb}' ORDER BY name`
+        )
+      }
+    } else {
+      raw = await this.httpQuery(
+        `SELECT name, engine, comment FROM system.tables WHERE database = '${escDb}' ORDER BY name`
+      )
+    }
     const parsed = JSON.parse(raw) as ClickHouseJsonResponse
     return (parsed.data ?? []).map((r) => ({
       name: String(r.name),
@@ -183,13 +203,11 @@ export class ClickHouseDriver implements DbDriver {
 
   async executeQuery(req: QueryRequest): Promise<QueryResult> {
     const start = Date.now()
-    let sql = bindSqlParameters(req.sql.trim(), req.params)
-    let limitApplied: number | undefined
-    const selectLike = isSelectLikeSql(sql)
-    if (selectLike && req.limit && req.limit > 0 && !hasExplicitLimit(sql)) {
-      sql = `${sql.replace(/;+$/, '')} LIMIT ${req.limit}`
-      limitApplied = req.limit
-    }
+    const bound = bindSqlParameters(req.sql.trim(), req.params)
+    const selectLike = isSelectLikeSql(bound)
+    const limited = applySafeLimit(bound, req.limit, req.allowUnsafe)
+    const sql = limited.sql
+    const limitApplied = limited.limitApplied
     const raw = await this.httpQuery(sql, req.database, selectLike)
     if (!selectLike) {
       return {

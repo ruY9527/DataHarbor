@@ -21,28 +21,37 @@ import type {
   TableSchema
 } from '@shared/types'
 import {
+  applySafeLimit,
   buildStandardMutationSql,
-  hasExplicitLimit,
-  isSelectLikeSql,
+  isVersionAtLeast,
   normalizeSqlValue,
+  parseServerVersion,
   qualifyTable,
   quoteIdent,
   splitSqlStatements,
-  type DbDriver
+  type DbDriver,
+  type ParsedServerVersion
 } from './base'
 
 export class MySqlDriver implements DbDriver {
   readonly type = 'mysql' as const
   private pool: Pool | null = null
   private config: ConnectionConfig | null = null
+  private serverVersion: ParsedServerVersion | null = null
   private readonly activeThreads = new Map<string, number>()
 
   capabilities(): DriverCapabilities {
+    const v = this.serverVersion
+    const isMaria = v?.flavor === 'mariadb'
+    const isModernAnalyze = isMaria
+      ? isVersionAtLeast(v, 10, 1)
+      : isVersionAtLeast(v, 8, 0, 18)
     return {
       hasSchemas: false,
       supportsTransactions: true,
       supportsCancelQuery: true,
-      supportsExplainJson: true
+      supportsExplainJson: isMaria ? isVersionAtLeast(v, 10, 1) : isVersionAtLeast(v, 5, 6),
+      supportsExplainAnalyze: isModernAnalyze
     }
   }
 
@@ -103,6 +112,7 @@ export class MySqlDriver implements DbDriver {
     const pool = this.ensurePool()
     const [rows] = await pool.query<RowDataPacket[]>('SELECT VERSION() AS version')
     const version = String(rows[0]?.version ?? 'MySQL')
+    this.serverVersion = parseServerVersion(version)
     return {
       version: `MySQL ${version}`,
       latencyMs: Date.now() - start
@@ -223,7 +233,8 @@ export class MySqlDriver implements DbDriver {
     const conn = await pool.getConnection()
     const targetDb = database || this.config?.defaultDb
     if (targetDb) {
-      await conn.changeUser({ database: targetDb })
+      // Use standard `USE` instead of `COM_CHANGE_USER` (changeUser breaks TiDB/OceanBase/StarRocks/Doris/ProxySQL)
+      await conn.query(`USE ${quoteIdent(targetDb, 'mysql')}`)
     }
     return conn
   }
@@ -254,18 +265,9 @@ export class MySqlDriver implements DbDriver {
       let totalAffected = 0
 
       for (const stmtSql of statements) {
-        let execSql = stmtSql
-        let limitApplied: number | undefined
-        const wantsLimit =
-          !req.allowUnsafe &&
-          req.limit &&
-          req.limit > 0 &&
-          isSelectLikeSql(stmtSql) &&
-          !hasExplicitLimit(stmtSql)
-        if (wantsLimit && req.limit) {
-          execSql = `SELECT * FROM (${stmtSql.replace(/;+$/, '')}) AS _dh_sub LIMIT ${req.limit + 1}`
-          limitApplied = req.limit
-        }
+        const limited = applySafeLimit(stmtSql, req.limit, req.allowUnsafe)
+        const execSql = limited.sql
+        const limitApplied = limited.limitApplied
 
         const [result, fields] = (await conn.query(execSql)) as [unknown, FieldPacket[] | undefined]
         if (Array.isArray(result)) {
@@ -363,8 +365,18 @@ export class MySqlDriver implements DbDriver {
     const conn = await this.getConnectionWithDb(database)
     try {
       const clean = sql.trim().replace(/;+$/, '')
-      const [rows] = await conn.query<RowDataPacket[]>(`EXPLAIN FORMAT=JSON ${clean}`)
-      const rawStr = String(rows[0]?.EXPLAIN ?? JSON.stringify(rows, null, 2))
+      let rows: RowDataPacket[]
+      let rawStr: string
+      try {
+        const [jsonRows] = await conn.query<RowDataPacket[]>(`EXPLAIN FORMAT=JSON ${clean}`)
+        rows = jsonRows
+        rawStr = String(rows[0]?.EXPLAIN ?? JSON.stringify(rows, null, 2))
+      } catch {
+        // Fallback for older MySQL (<5.6) / TiDB / StarRocks / Doris where FORMAT=JSON may be unavailable
+        const [plainRows] = await conn.query<RowDataPacket[]>(`EXPLAIN ${clean}`)
+        rows = plainRows
+        rawStr = JSON.stringify(rows, null, 2)
+      }
       let parsed: Record<string, unknown> | undefined
       try {
         parsed = JSON.parse(rawStr) as Record<string, unknown>

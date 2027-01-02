@@ -17,7 +17,12 @@ import type {
   TableRef,
   TableSchema
 } from '@shared/types'
-import { type DbDriver, normalizeSqlValue } from './base'
+import {
+  type DbDriver,
+  normalizeSqlValue,
+  parseServerVersion,
+  type ParsedServerVersion
+} from './base'
 
 type RespValue = string | number | null | RespValue[]
 
@@ -107,7 +112,10 @@ export class RedisDriver implements DbDriver {
   readonly type = 'redis' as const
   private socket: net.Socket | tls.TLSSocket | null = null
   private config: ConnectionConfig | null = null
+  private secret: ConnectionSecret | undefined
   private currentDb = 0
+  private isCluster = false
+  private serverVersion: ParsedServerVersion | null = null
   private pendingQueue: Promise<unknown> = Promise.resolve()
 
   capabilities(): DriverCapabilities {
@@ -130,51 +138,112 @@ export class RedisDriver implements DbDriver {
     }
   }
 
-  private async sendCommand(args: string[]): Promise<RespValue> {
-    const task = this.pendingQueue.then(async () => {
-      const sock = this.socket
-      if (!sock || sock.destroyed) throw new Error('Redis is not connected.')
-      return new Promise<RespValue>((resolve, reject) => {
-        let buffer = Buffer.alloc(0)
-        const cleanup = (): void => {
-          sock.off('data', onData)
-          sock.off('error', onError)
-          sock.off('close', onClose)
-        }
-        const onData = (chunk: Buffer): void => {
-          buffer = Buffer.concat([buffer, chunk])
-          try {
-            const parsed = parseRespValue(buffer, 0)
-            if (parsed) {
-              cleanup()
-              resolve(parsed.value)
-            }
-          } catch (err) {
-            cleanup()
-            reject(err)
+  private async runOnSocket(sock: net.Socket | tls.TLSSocket, commands: string[][]): Promise<RespValue[]> {
+    return new Promise<RespValue[]>((resolve, reject) => {
+      let buffer = Buffer.alloc(0)
+      const results: RespValue[] = []
+      const cleanup = (): void => {
+        sock.off('data', onData)
+        sock.off('error', onError)
+        sock.off('close', onClose)
+      }
+      const onData = (chunk: Buffer): void => {
+        buffer = Buffer.concat([buffer, chunk])
+        try {
+          let offset = 0
+          while (results.length < commands.length) {
+            const parsed = parseRespValue(buffer, offset)
+            if (!parsed) break
+            results.push(parsed.value)
+            offset = parsed.nextOffset
           }
-        }
-        const onError = (err: Error): void => {
+          if (offset > 0) buffer = buffer.subarray(offset)
+          if (results.length >= commands.length) {
+            cleanup()
+            resolve(results)
+          }
+        } catch (err) {
           cleanup()
           reject(err)
         }
-        const onClose = (): void => {
-          cleanup()
-          reject(new Error('Redis connection closed unexpectedly.'))
-        }
-        sock.on('data', onData)
-        sock.on('error', onError)
-        sock.on('close', onClose)
-        sock.write(encodeRespCommand(args))
+      }
+      const onError = (err: Error): void => {
+        cleanup()
+        reject(err)
+      }
+      const onClose = (): void => {
+        cleanup()
+        reject(new Error('Redis connection closed unexpectedly.'))
+      }
+      sock.on('data', onData)
+      sock.on('error', onError)
+      sock.on('close', onClose)
+      sock.write(Buffer.concat(commands.map(encodeRespCommand)))
+    })
+  }
+
+  private async executeMovedRedirect(host: string, port: number, args: string[]): Promise<RespValue> {
+    const cfg = this.config
+    const sock = await new Promise<net.Socket | tls.TLSSocket>((resolve, reject) => {
+      const s = cfg?.sslConfig?.enabled
+        ? tls.connect({ host, port, rejectUnauthorized: cfg.sslConfig.rejectUnauthorized ?? false, ca: cfg.sslConfig.ca || undefined })
+        : net.connect({ host, port })
+      s.setTimeout(10000)
+      s.once('error', reject)
+      s.once(cfg?.sslConfig?.enabled ? 'secureConnect' : 'connect', () => {
+        s.setTimeout(0)
+        resolve(s)
       })
+    })
+    try {
+      if (this.secret?.password) {
+        try {
+          if (cfg?.username) await this.runOnSocket(sock, [['AUTH', cfg.username, this.secret.password]])
+          else await this.runOnSocket(sock, [['AUTH', this.secret.password]])
+        } catch {
+          await this.runOnSocket(sock, [['AUTH', this.secret.password]])
+        }
+      }
+      const [res] = await this.runOnSocket(sock, [args])
+      return res
+    } finally {
+      sock.end()
+      sock.destroy()
+    }
+  }
+
+  private async sendPipeline(commands: string[][]): Promise<RespValue[]> {
+    if (commands.length === 0) return []
+    const task = this.pendingQueue.then(async () => {
+      const sock = this.socket
+      if (!sock || sock.destroyed) throw new Error('Redis is not connected.')
+      return this.runOnSocket(sock, commands)
     })
     this.pendingQueue = task.catch(() => undefined)
     return task
   }
 
+  private async sendCommand(args: string[]): Promise<RespValue> {
+    try {
+      const [res] = await this.sendPipeline([args])
+      return res
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      // Follow Redis Cluster MOVED/ASK redirection automatically
+      const moved = /(?:MOVED|ASK)\s+\d+\s+([^:\s]+):(\d+)/i.exec(msg)
+      if (moved) {
+        this.isCluster = true
+        return this.executeMovedRedirect(moved[1], Number(moved[2]), args)
+      }
+      throw err
+    }
+  }
+
   async connect(config: ConnectionConfig, secret?: ConnectionSecret): Promise<void> {
     await this.disconnect()
     this.config = config
+    this.secret = secret
+    this.isCluster = config.connectionMode === 'cluster'
     let host = config.host || '127.0.0.1'
     let port = config.port || 6379
     if (config.connectionMode === 'cluster' && config.clusterNodes) {
@@ -215,15 +284,30 @@ export class RedisDriver implements DbDriver {
 
     if (secret?.password) {
       if (config.username) {
-        await this.sendCommand(['AUTH', config.username, secret.password])
+        try {
+          await this.sendCommand(['AUTH', config.username, secret.password])
+        } catch {
+          // Redis 5.x (pre-ACL) fallback: single-argument AUTH password
+          await this.sendCommand(['AUTH', secret.password])
+        }
       } else {
         await this.sendCommand(['AUTH', secret.password])
       }
     }
     const dbIdx = Number.parseInt((config.defaultDb || '0').replace(/^db/i, ''), 10)
-    if (Number.isFinite(dbIdx) && dbIdx >= 0) {
-      await this.sendCommand(['SELECT', String(dbIdx)])
-      this.currentDb = dbIdx
+    if (!this.isCluster && Number.isFinite(dbIdx) && dbIdx >= 0) {
+      try {
+        await this.sendCommand(['SELECT', String(dbIdx)])
+        this.currentDb = dbIdx
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (/cluster|select is not allowed/i.test(msg)) {
+          this.isCluster = true
+          this.currentDb = 0
+        } else {
+          throw err
+        }
+      }
     }
   }
 
@@ -234,7 +318,11 @@ export class RedisDriver implements DbDriver {
     try {
       const info = String((await this.sendCommand(['INFO', 'server'])) ?? '')
       const m = info.match(/redis_version:([^\r\n]+)/)
-      if (m) version = `Redis ${m[1].trim()}`
+      if (m) {
+        const rawVer = m[1].trim()
+        this.serverVersion = parseServerVersion(rawVer)
+        version = `Redis ${rawVer}${this.isCluster ? ' (Cluster)' : ''}`
+      }
     } catch {
       // ignore
     }
@@ -250,6 +338,9 @@ export class RedisDriver implements DbDriver {
   }
 
   async listDatabases(): Promise<DatabaseMeta[]> {
+    if (this.isCluster) {
+      return [{ name: 'db0' }]
+    }
     const dbs: DatabaseMeta[] = []
     for (let i = 0; i < 16; i++) {
       dbs.push({ name: `db${i}` })
@@ -258,24 +349,41 @@ export class RedisDriver implements DbDriver {
   }
 
   private async selectDbIfNeeded(database?: string): Promise<void> {
-    if (!database) return
+    if (!database || this.isCluster) return
     const idx = Number.parseInt(database.replace(/^db/i, ''), 10)
     if (Number.isFinite(idx) && idx !== this.currentDb) {
-      await this.sendCommand(['SELECT', String(idx)])
-      this.currentDb = idx
+      try {
+        await this.sendCommand(['SELECT', String(idx)])
+        this.currentDb = idx
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (/cluster|select is not allowed/i.test(msg)) {
+          this.isCluster = true
+          this.currentDb = 0
+        } else {
+          throw err
+        }
+      }
     }
   }
 
   async listObjects(db: string): Promise<ObjectMeta[]> {
     await this.selectDbIfNeeded(db)
     const scanRes = await this.sendCommand(['SCAN', '0', 'COUNT', '200'])
-    const keys = Array.isArray(scanRes) && Array.isArray(scanRes[1]) ? (scanRes[1] as string[]) : []
+    const keys = (Array.isArray(scanRes) && Array.isArray(scanRes[1]) ? (scanRes[1] as string[]) : []).slice(0, 200)
+    if (keys.length === 0) return []
+    // Batch all TYPE + TTL calls into a single pipelined TCP roundtrip instead of 400 sequential calls
+    const pipelineCmds: string[][] = []
+    for (const key of keys) {
+      pipelineCmds.push(['TYPE', key], ['TTL', key])
+    }
+    const responses = await this.sendPipeline(pipelineCmds)
     const objects: ObjectMeta[] = []
-    for (const key of keys.slice(0, 200)) {
-      const kType = String((await this.sendCommand(['TYPE', key])) ?? 'string')
-      const ttl = Number((await this.sendCommand(['TTL', key])) ?? -1)
+    for (let i = 0; i < keys.length; i++) {
+      const kType = String(responses[i * 2] ?? 'string')
+      const ttl = Number(responses[i * 2 + 1] ?? -1)
       objects.push({
-        name: key,
+        name: keys[i],
         type: 'key',
         comment: `${kType} | TTL: ${ttl}s`,
         extra: { redisType: kType, ttl }

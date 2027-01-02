@@ -21,36 +21,64 @@ import type {
   TableSchema
 } from '@shared/types'
 import {
+  applySafeLimit,
   buildStandardMutationSql,
-  hasExplicitLimit,
-  isSelectLikeSql,
+  isVersionAtLeast,
   normalizeSqlValue,
+  parseServerVersion,
   qualifyTable,
   quoteIdent,
   splitSqlStatements,
-  type DbDriver
+  type DbDriver,
+  type ParsedServerVersion
 } from './base'
 
 export class PostgresDriver implements DbDriver {
   readonly type = 'postgres' as const
   private pool: Pool | null = null
+  private readonly dbPools = new Map<string, Pool>()
+  private basePoolOpts: {
+    host: string
+    port: number
+    user: string
+    password: string
+    ssl?: { rejectUnauthorized: boolean; ca?: string; cert?: string; key?: string }
+  } | null = null
   private config: ConnectionConfig | null = null
+  private serverVersion: ParsedServerVersion | null = null
   private readonly activePids = new Map<string, number>()
 
   capabilities(): DriverCapabilities {
+    const v = this.serverVersion
     return {
       hasSchemas: true,
       supportsTransactions: true,
-      supportsCancelQuery: true,
-      supportsExplainJson: true
+      supportsCancelQuery: v?.flavor !== 'redshift',
+      supportsExplainJson: v?.flavor !== 'redshift' && isVersionAtLeast(v, 9, 0),
+      supportsExplainAnalyze: isVersionAtLeast(v, 9, 0)
     }
   }
 
-  private ensurePool(): Pool {
+  private ensurePool(database?: string): Pool {
     if (!this.pool) {
       throw new Error('PostgreSQL connection pool is not initialized.')
     }
-    return this.pool
+    const targetDb = database?.trim()
+    const defaultDb = this.config?.defaultDb || 'postgres'
+    if (!targetDb || targetDb === defaultDb || !this.basePoolOpts) {
+      return this.pool
+    }
+    let dbPool = this.dbPools.get(targetDb)
+    if (!dbPool) {
+      dbPool = new Pool({
+        ...this.basePoolOpts,
+        database: targetDb,
+        max: 4,
+        connectionTimeoutMillis: 10000
+      })
+      this.dbPools.set(targetDb, dbPool)
+    }
+    return dbPool
   }
 
   async connect(config: ConnectionConfig, secret?: ConnectionSecret): Promise<void> {
@@ -79,13 +107,17 @@ export class PostgresDriver implements DbDriver {
       }
     }
 
-    this.pool = new Pool({
+    this.basePoolOpts = {
       host,
       port,
       user: config.username || 'postgres',
       password: secret?.password ?? '',
+      ssl
+    }
+
+    this.pool = new Pool({
+      ...this.basePoolOpts,
       database: config.defaultDb || 'postgres',
-      ssl,
       max: 6,
       connectionTimeoutMillis: 10000
     })
@@ -98,6 +130,7 @@ export class PostgresDriver implements DbDriver {
     const pool = this.ensurePool()
     const res = await pool.query('SELECT version() AS version')
     const raw = String(res.rows[0]?.version ?? 'PostgreSQL')
+    this.serverVersion = parseServerVersion(raw)
     const shortVer = raw.split(' on ')[0] || raw
     return {
       version: shortVer,
@@ -107,6 +140,10 @@ export class PostgresDriver implements DbDriver {
 
   async disconnect(): Promise<void> {
     this.activePids.clear()
+    for (const p of this.dbPools.values()) {
+      await p.end().catch(() => undefined)
+    }
+    this.dbPools.clear()
     if (this.pool) {
       await this.pool.end()
       this.pool = null
@@ -121,8 +158,8 @@ export class PostgresDriver implements DbDriver {
     return res.rows.map((r) => ({ name: String(r.name) }))
   }
 
-  async listObjects(_db: string, schema?: string): Promise<ObjectMeta[]> {
-    const pool = this.ensurePool()
+  async listObjects(db: string, schema?: string): Promise<ObjectMeta[]> {
+    const pool = this.ensurePool(db)
     const params: string[] = []
     let where = `table_schema NOT IN ('pg_catalog', 'information_schema')`
     if (schema) {
@@ -144,9 +181,10 @@ export class PostgresDriver implements DbDriver {
   }
 
   async describeTable(target: TableRef): Promise<TableSchema> {
-    const pool = this.ensurePool()
+    const pool = this.ensurePool(target.database)
     const schemaName = target.schema || 'public'
 
+    const supportsIdentity = isVersionAtLeast(this.serverVersion, 10, 0)
     const colRes = await pool.query(
       `SELECT
          c.column_name,
@@ -154,6 +192,7 @@ export class PostgresDriver implements DbDriver {
          c.udt_name,
          c.is_nullable,
          c.column_default,
+         ${supportsIdentity ? 'c.is_identity' : "'NO' AS is_identity"},
          c.ordinal_position,
          EXISTS (
            SELECT 1 FROM information_schema.table_constraints tc
@@ -178,32 +217,66 @@ export class PostgresDriver implements DbDriver {
       nullable: String(r.is_nullable).toUpperCase() === 'YES',
       defaultValue: r.column_default !== null ? String(r.column_default) : null,
       isPrimaryKey: Boolean(r.is_pk),
-      isAutoIncrement: String(r.column_default ?? '').includes('nextval('),
+      isAutoIncrement:
+        String(r.is_identity ?? '').toUpperCase() === 'YES' ||
+        String(r.column_default ?? '').includes('nextval('),
       ordinalPosition: Number(r.ordinal_position)
     }))
 
-    const idxRes = await pool.query(
-      `SELECT
-         i.relname AS index_name,
-         ix.indisunique AS is_unique,
-         ix.indisprimary AS is_primary,
-         array_agg(a.attname ORDER BY array_position(ix.indkey, a.attnum)) AS cols
-       FROM pg_class t
-       JOIN pg_namespace n ON n.oid = t.relnamespace
-       JOIN pg_index ix ON t.oid = ix.indrelid
-       JOIN pg_class i ON i.oid = ix.indexrelid
-       JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey)
-       WHERE n.nspname = $1 AND t.relname = $2
-       GROUP BY i.relname, ix.indisunique, ix.indisprimary
-       ORDER BY i.relname`,
-      [schemaName, target.table]
-    )
-    const indexes: IndexMeta[] = idxRes.rows.map((r) => ({
-      name: String(r.index_name),
-      columns: Array.isArray(r.cols) ? r.cols.map(String) : [],
-      isUnique: Boolean(r.is_unique),
-      isPrimary: Boolean(r.is_primary)
-    }))
+    let indexes: IndexMeta[] = []
+    try {
+      // Cast ix.indkey::int2[] to avoid int2vector error in CockroachDB / Kingbase / Redshift / older PG
+      const idxRes = await pool.query(
+        `SELECT
+           i.relname AS index_name,
+           ix.indisunique AS is_unique,
+           ix.indisprimary AS is_primary,
+           array_agg(a.attname ORDER BY array_position(ix.indkey::int2[], a.attnum)) AS cols
+         FROM pg_class t
+         JOIN pg_namespace n ON n.oid = t.relnamespace
+         JOIN pg_index ix ON t.oid = ix.indrelid
+         JOIN pg_class i ON i.oid = ix.indexrelid
+         JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey)
+         WHERE n.nspname = $1 AND t.relname = $2
+         GROUP BY i.relname, ix.indisunique, ix.indisprimary
+         ORDER BY i.relname`,
+        [schemaName, target.table]
+      )
+      indexes = idxRes.rows.map((r) => ({
+        name: String(r.index_name),
+        columns: Array.isArray(r.cols) ? r.cols.map(String) : [],
+        isUnique: Boolean(r.is_unique),
+        isPrimary: Boolean(r.is_primary)
+      }))
+    } catch {
+      // Version fallback for PG < 9.5 or PG-wire engines without array_position()
+      try {
+        const fallbackIdx = await pool.query(
+          `SELECT
+             i.relname AS index_name,
+             ix.indisunique AS is_unique,
+             ix.indisprimary AS is_primary,
+             array_agg(a.attname ORDER BY a.attnum) AS cols
+           FROM pg_class t
+           JOIN pg_namespace n ON n.oid = t.relnamespace
+           JOIN pg_index ix ON t.oid = ix.indrelid
+           JOIN pg_class i ON i.oid = ix.indexrelid
+           JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey)
+           WHERE n.nspname = $1 AND t.relname = $2
+           GROUP BY i.relname, ix.indisunique, ix.indisprimary
+           ORDER BY i.relname`,
+          [schemaName, target.table]
+        )
+        indexes = fallbackIdx.rows.map((r) => ({
+          name: String(r.index_name),
+          columns: Array.isArray(r.cols) ? r.cols.map(String) : [],
+          isUnique: Boolean(r.is_unique),
+          isPrimary: Boolean(r.is_primary)
+        }))
+      } catch {
+        indexes = []
+      }
+    }
 
     const fkRes = await pool.query(
       `SELECT
@@ -270,7 +343,7 @@ export class PostgresDriver implements DbDriver {
 
   async executeQuery(req: QueryRequest): Promise<QueryResult> {
     const start = Date.now()
-    const pool = this.ensurePool()
+    const pool = this.ensurePool(req.database)
     const client: PoolClient = await pool.connect()
     try {
       const pidRes = await client.query('SELECT pg_backend_pid() AS pid')
@@ -298,18 +371,9 @@ export class PostgresDriver implements DbDriver {
       let totalAffected = 0
 
       for (const stmtSql of statements) {
-        let execSql = stmtSql
-        let limitApplied: number | undefined
-        const wantsLimit =
-          !req.allowUnsafe &&
-          req.limit &&
-          req.limit > 0 &&
-          isSelectLikeSql(stmtSql) &&
-          !hasExplicitLimit(stmtSql)
-        if (wantsLimit && req.limit) {
-          execSql = `SELECT * FROM (${stmtSql.replace(/;+$/, '')}) AS _dh_sub LIMIT ${req.limit + 1}`
-          limitApplied = req.limit
-        }
+        const limited = applySafeLimit(stmtSql, req.limit, req.allowUnsafe)
+        const execSql = limited.sql
+        const limitApplied = limited.limitApplied
 
         const res = await client.query(execSql)
         if (res.fields && res.fields.length > 0) {
@@ -379,8 +443,8 @@ export class PostgresDriver implements DbDriver {
     }
   }
 
-  async executeInTransaction(statements: string[], _database?: string, schema?: string): Promise<number> {
-    const pool = this.ensurePool()
+  async executeInTransaction(statements: string[], database?: string, schema?: string): Promise<number> {
+    const pool = this.ensurePool(database)
     const client = await pool.connect()
     let affected = 0
     try {
@@ -404,17 +468,25 @@ export class PostgresDriver implements DbDriver {
     }
   }
 
-  async explainQuery(queryId: string, sql: string, _database?: string, schema?: string): Promise<ExplainResult> {
+  async explainQuery(queryId: string, sql: string, database?: string, schema?: string): Promise<ExplainResult> {
     const start = Date.now()
-    const pool = this.ensurePool()
+    const pool = this.ensurePool(database)
     const client = await pool.connect()
     try {
       if (schema) {
         await client.query(`SET search_path TO ${quoteIdent(schema, 'postgres')}, public`)
       }
       const clean = sql.trim().replace(/;+$/, '')
-      const res = await client.query(`EXPLAIN (FORMAT JSON) ${clean}`)
-      const planArr = res.rows[0]?.['QUERY PLAN'] as unknown[] | undefined
+      let planArr: unknown[] | undefined
+      let rawText = ''
+      try {
+        const res = await client.query(`EXPLAIN (FORMAT JSON) ${clean}`)
+        planArr = res.rows[0]?.['QUERY PLAN'] as unknown[] | undefined
+        rawText = JSON.stringify(planArr ?? res.rows, null, 2)
+      } catch {
+        const res = await client.query(`EXPLAIN ${clean}`)
+        rawText = res.rows.map((r) => String(Object.values(r)[0] ?? '')).join('\n')
+      }
       const nodes: ExplainPlanNode[] = []
       if (Array.isArray(planArr) && planArr[0] && typeof planArr[0] === 'object') {
         const rootObj = (planArr[0] as Record<string, unknown>).Plan as Record<string, unknown> | undefined
@@ -425,7 +497,7 @@ export class PostgresDriver implements DbDriver {
       return {
         queryId,
         dialect: 'postgres',
-        rawText: JSON.stringify(planArr ?? res.rows, null, 2),
+        rawText,
         rawJson: planArr,
         nodes,
         durationMs: Date.now() - start
@@ -437,7 +509,7 @@ export class PostgresDriver implements DbDriver {
 
   async fetchTablePage(req: PageRequest): Promise<QueryResult> {
     const start = Date.now()
-    const pool = this.ensurePool()
+    const pool = this.ensurePool(req.target.database)
     const tableSql = qualifyTable(req.target, 'postgres')
     const schema = await this.describeTable(req.target)
     const pkSet = new Set(schema.primaryKeyColumns)
@@ -534,7 +606,7 @@ export class PostgresDriver implements DbDriver {
     req: { sql: string; database?: string; schema?: string; batchSize: number },
     onBatch: (columns: string[], rows: Record<string, SqlValue>[]) => Promise<void> | void
   ): Promise<number> {
-    const pool = this.ensurePool()
+    const pool = this.ensurePool(req.database)
     const cleanSql = req.sql.replace(/;+$/, '')
     let total = 0
     let offset = 0

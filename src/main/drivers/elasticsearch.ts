@@ -17,16 +17,45 @@ import type {
   TableRef,
   TableSchema
 } from '@shared/types'
-import { normalizeSqlValue, type DbDriver } from './base'
+import {
+  normalizeSqlValue,
+  parseServerVersion,
+  type DbDriver,
+  type ParsedServerVersion
+} from './base'
+
+/** Extract ES field properties across ES 6.x (`mappings._doc.properties`) and ES 7/8/OpenSearch (`mappings.properties`) */
+export function extractEsMappingProperties(
+  mapping: Record<string, unknown>,
+  indexName: string
+): Record<string, { type?: string }> {
+  const entry = (mapping[indexName] ?? Object.values(mapping)[0]) as
+    | { mappings?: Record<string, unknown> }
+    | undefined
+  const m = entry?.mappings
+  if (!m || typeof m !== 'object') return {}
+  if (m.properties && typeof m.properties === 'object') {
+    return m.properties as Record<string, { type?: string }>
+  }
+  // ES 6.x wraps properties under a type name like `_doc` or custom doc type
+  for (const val of Object.values(m)) {
+    if (val && typeof val === 'object' && 'properties' in val) {
+      return ((val as { properties?: Record<string, { type?: string }> }).properties ?? {})
+    }
+  }
+  return {}
+}
 
 /**
- * F172: Pure Node.js Elasticsearch / OpenSearch HTTP Driver (zero external dependencies).
- * Supports index browsing, mapping inspection, and JSON DSL `_search` execution.
+ * F172: Pure Node.js Elasticsearch 6/7/8 & OpenSearch HTTP Driver (zero external dependencies).
+ * Supports Basic, ApiKey (ES 8.x), Bearer Token auth, index browsing, mapping inspection, and JSON DSL `_search`.
  */
 export class ElasticsearchDriver implements DbDriver {
   readonly type = 'elasticsearch' as const
   private config: ConnectionConfig | null = null
   private password = ''
+  private apiToken = ''
+  private serverVersion: ParsedServerVersion | null = null
 
   capabilities(): DriverCapabilities {
     return {
@@ -45,7 +74,11 @@ export class ElasticsearchDriver implements DbDriver {
     const host = this.config.host || '127.0.0.1'
     const port = this.config.port || 9200
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (this.config.username || this.password) {
+    if (this.config.authMode === 'apikey' && (this.apiToken || this.password)) {
+      headers.Authorization = `ApiKey ${this.apiToken || this.password}`
+    } else if (this.config.authMode === 'token' && (this.apiToken || this.password)) {
+      headers.Authorization = `Bearer ${this.apiToken || this.password}`
+    } else if (this.config.username || this.password) {
       headers.Authorization = `Basic ${Buffer.from(`${this.config.username}:${this.password}`).toString('base64')}`
     }
     return new Promise((resolve, reject) => {
@@ -85,14 +118,17 @@ export class ElasticsearchDriver implements DbDriver {
   async connect(config: ConnectionConfig, secret?: ConnectionSecret): Promise<void> {
     this.config = config
     this.password = secret?.password ?? ''
+    this.apiToken = secret?.apiToken ?? ''
     await this.ping()
   }
 
   async ping(): Promise<PingResult> {
     const start = Date.now()
-    const info = (await this.request('GET', '/')) as { version?: { number?: string } }
+    const info = (await this.request('GET', '/')) as { version?: { number?: string; distribution?: string } }
+    const verStr = info.version?.number ?? ''
+    this.serverVersion = parseServerVersion(`${info.version?.distribution ?? 'elasticsearch'} ${verStr}`)
     return {
-      version: `Elasticsearch ${info.version?.number ?? ''}`.trim(),
+      version: `${info.version?.distribution === 'opensearch' ? 'OpenSearch' : 'Elasticsearch'} ${verStr}`.trim(),
       latencyMs: Date.now() - start
     }
   }
@@ -124,9 +160,9 @@ export class ElasticsearchDriver implements DbDriver {
   async describeTable(target: TableRef): Promise<TableSchema> {
     const mapping = (await this.request('GET', `/${encodeURIComponent(target.table)}/_mapping`)) as Record<
       string,
-      { mappings?: { properties?: Record<string, { type?: string }> } }
+      unknown
     >
-    const props = mapping[target.table]?.mappings?.properties ?? {}
+    const props = extractEsMappingProperties(mapping, target.table)
     const columns = Object.entries(props).map(([name, def], idx) => ({
       name,
       dataType: def.type || 'object',

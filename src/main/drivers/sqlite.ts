@@ -22,9 +22,8 @@ import type {
   TableSchema
 } from '@shared/types'
 import {
+  applySafeLimit,
   buildStandardMutationSql,
-  hasExplicitLimit,
-  isSelectLikeSql,
   normalizeSqlValue,
   quoteIdent,
   splitSqlStatements,
@@ -235,14 +234,9 @@ export class SqliteDriver implements DbDriver {
         throw new Error('Query cancelled by user.')
       }
 
-      let execSql = stmtSql
-      let limitApplied: number | undefined
-      const wantsLimit =
-        !req.allowUnsafe && req.limit && req.limit > 0 && isSelectLikeSql(stmtSql) && !hasExplicitLimit(stmtSql)
-      if (wantsLimit && req.limit) {
-        execSql = `SELECT * FROM (${stmtSql.replace(/;+$/, '')}) AS _dh_sub LIMIT ${req.limit + 1}`
-        limitApplied = req.limit
-      }
+      const limited = applySafeLimit(stmtSql, req.limit, req.allowUnsafe)
+      const execSql = limited.sql
+      const limitApplied = limited.limitApplied
 
       const stmt = db.prepare(execSql)
       if (stmt.reader) {
