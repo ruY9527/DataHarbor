@@ -1883,8 +1883,12 @@ export interface DataHarborApi {
     save: (project: CanvasProject) => Promise<CanvasProject>
     delete: (id: string) => Promise<void>
     exportHtml: (project: CanvasProject) => Promise<{ filePath: string; sizeBytes: number } | null>
+    exportPdf: (project: CanvasProject) => Promise<{ filePath: string; sizeBytes: number } | null>
+    exportFile: (project: CanvasProject) => Promise<{ filePath: string } | null>
+    importFile: () => Promise<CanvasProject | null>
     aiGenerate: (prompt: string, dataset: CanvasDataset, themeId: CanvasThemeId) => Promise<CanvasProject>
-    lanShare: (project: CanvasProject) => Promise<{ url: string; token: string }>
+    aiBeautify: (project: CanvasProject) => Promise<{ project: CanvasProject; executiveSummary: string }>
+    lanShare: (project: CanvasProject) => Promise<{ url: string; lanUrl: string; token: string }>
   }
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => () => void
   onScriptProgress?: (callback: (ev: ScriptProgressEvent) => void) => () => void

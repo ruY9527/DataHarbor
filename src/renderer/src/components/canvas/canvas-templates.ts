@@ -323,5 +323,94 @@ export const CANVAS_TEMPLATES: CanvasTemplateItem[] = [
       }
       return p
     }
+  },
+  {
+    id: 'tpl-smart-campus',
+    name: '智慧园区 IoT 能耗与安防大屏',
+    category: '大屏',
+    description: '深空赛博蓝 · 设备在线率水球 + 日历热力 + 实时告警滚动',
+    themeId: 'cyber-command',
+    build: () => {
+      const ds = buildDatasetFromRows('智慧园区能耗监测', [
+        { zone: 'A栋研发中心', power_kwh: 1420, alerts: 2, temp: 23.4 },
+        { zone: 'B栋数据机房', power_kwh: 3860, alerts: 5, temp: 19.8 },
+        { zone: 'C栋综合楼', power_kwh: 980, alerts: 1, temp: 24.1 },
+        { zone: '地下新能源车库', power_kwh: 2150, alerts: 3, temp: 21.0 },
+        { zone: '屋顶光伏阵列', power_kwh: 1680, alerts: 0, temp: 28.5 }
+      ])
+      const p = buildAutoDashboardFromDataset(ds, { title: '智慧园区 IoT 碳排与安防指挥中心', mode: 'screen', themeId: 'cyber-command' })
+      const bar = p.widgets.find((w) => w.id === 'w-bar')
+      if (bar) bar.type = 'calendar_heat'
+      return p
+    }
+  },
+  {
+    id: 'tpl-manufacturing-oee',
+    name: '智能制造产线 OEE 效率大屏',
+    category: '大屏',
+    description: '政务蓝金 · 产线目标子弹图 + 甘特排期 + 异常良率追踪',
+    themeId: 'gov-gold',
+    build: () => {
+      const ds = buildDatasetFromRows('产线OEE数据', [
+        { line: 'SMT-01线', output: 18500, yield_pct: 99.2, oee: 88.5 },
+        { line: 'SMT-02线', output: 16200, yield_pct: 98.4, oee: 84.1 },
+        { line: '总装-A线', output: 12400, yield_pct: 99.6, oee: 91.3 },
+        { line: '测试-B线', output: 11800, yield_pct: 97.8, oee: 79.6 }
+      ])
+      const p = buildAutoDashboardFromDataset(ds, { title: '智能工厂产线 OEE 实时监测大屏', mode: 'screen', themeId: 'gov-gold' })
+      const pie = p.widgets.find((w) => w.id === 'w-pie')
+      if (pie) pie.type = 'bullet'
+      const top = p.widgets.find((w) => w.id === 'w-top')
+      if (top) top.type = 'gantt'
+      return p
+    }
+  },
+  {
+    id: 'tpl-finance-waterfall',
+    name: '财务利润拆解瀑布月报（A4）',
+    category: '报表',
+    description: '极简商务白 · 财务瀑布图 + 矩形树图 + 签审栏 + 水印',
+    themeId: 'executive-light',
+    build: () => {
+      const ds = buildDatasetFromRows('季度损益拆解', [
+        { item: '主营营收', amount: 8500000 },
+        { item: '增值服务', amount: 1800000 },
+        { item: '云基础设施成本', amount: -2100000 },
+        { item: '研发费用', amount: -2900000 },
+        { item: '市场投放', amount: -1450000 },
+        { item: '净利润', amount: 3850000 }
+      ])
+      const p = buildAutoDashboardFromDataset(ds, { title: '2026 Q1 财务营收与利润拆解报告', mode: 'report', themeId: 'executive-light' })
+      p.watermarkText = '内部财务机密 · 禁止外传'
+      const line = p.widgets.find((w) => w.id === 'w-line')
+      if (line) {
+        line.type = 'waterfall'
+        line.title = '利润结构瀑布桥图'
+      }
+      const pie = p.widgets.find((w) => w.id === 'w-pie')
+      if (pie) pie.type = 'treemap'
+      return p
+    }
+  },
+  {
+    id: 'tpl-devops-dora',
+    name: '研发效能 DORA 指标监控屏',
+    category: '大屏',
+    description: '金融终端黑 · 部署频次双轴图 + 词云 + 变更失败率仪表盘',
+    themeId: 'bloomberg-dark',
+    build: () => {
+      const ds = buildDatasetFromRows('研发效能DORA', [
+        { squad: '核心交易组', deploys: 48, mttr_min: 14, lead_hours: 6.2 },
+        { squad: '数据平台组', deploys: 36, mttr_min: 22, lead_hours: 9.5 },
+        { squad: '移动端组', deploys: 29, mttr_min: 18, lead_hours: 11.0 },
+        { squad: 'AI算法组', deploys: 54, mttr_min: 11, lead_hours: 4.8 }
+      ])
+      const p = buildAutoDashboardFromDataset(ds, { title: '研发效能 DORA 四大核心指标看板', mode: 'screen', themeId: 'bloomberg-dark' })
+      const line = p.widgets.find((w) => w.id === 'w-line')
+      if (line) line.type = 'combo_dual'
+      const bar = p.widgets.find((w) => w.id === 'w-bar')
+      if (bar) bar.type = 'word_cloud'
+      return p
+    }
   }
 ]

@@ -1377,8 +1377,62 @@ export function registerIpcHandlers(ctx: AppContext): void {
     writeFileSync(res.filePath, html, 'utf8')
     return { filePath: res.filePath, sizeBytes: Buffer.byteLength(html, 'utf8') }
   })
+  ipcMain.handle(IPC_CHANNELS.CANVAS_EXPORT_PDF, async (_e, project: CanvasProject) => {
+    const win = ctx.getWindow()
+    const safeName = (project.name || 'dataharbor-report').replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '_')
+    const res = await dialog.showSaveDialog(win ?? undefined!, {
+      title: 'Export Vector Multi-Page PDF Report',
+      defaultPath: `${safeName}.pdf`,
+      filters: [{ name: 'PDF Document', extensions: ['pdf'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    const html = ctx.canvas.buildStandaloneInteractiveHtml(project)
+    const printWin = new BrowserWindow({
+      show: false,
+      width: project.width,
+      height: project.height,
+      webPreferences: { contextIsolation: true, nodeIntegration: false }
+    })
+    try {
+      await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+      const pdfBuf = await printWin.webContents.printToPDF({
+        printBackground: true,
+        landscape: project.mode === 'screen',
+        pageSize: 'A4'
+      })
+      writeFileSync(res.filePath, pdfBuf)
+      return { filePath: res.filePath, sizeBytes: pdfBuf.length }
+    } finally {
+      printWin.destroy()
+    }
+  })
+  ipcMain.handle(IPC_CHANNELS.CANVAS_EXPORT_FILE, async (_e, project: CanvasProject) => {
+    const win = ctx.getWindow()
+    const safeName = (project.name || 'dataharbor-canvas').replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '_')
+    const res = await dialog.showSaveDialog(win ?? undefined!, {
+      title: 'Save .dhcanvas Project File',
+      defaultPath: `${safeName}.dhcanvas`,
+      filters: [{ name: 'DataHarbor Canvas Project', extensions: ['dhcanvas', 'json'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    writeFileSync(res.filePath, JSON.stringify(project, null, 2), 'utf8')
+    return { filePath: res.filePath }
+  })
+  ipcMain.handle(IPC_CHANNELS.CANVAS_IMPORT_FILE, async () => {
+    const win = ctx.getWindow()
+    const res = await dialog.showOpenDialog(win ?? undefined!, {
+      title: 'Open .dhcanvas Project File',
+      properties: ['openFile'],
+      filters: [{ name: 'DataHarbor Canvas Project', extensions: ['dhcanvas', 'json'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    return JSON.parse(readFileSync(res.filePaths[0], 'utf8')) as CanvasProject
+  })
   ipcMain.handle(IPC_CHANNELS.CANVAS_AI_GENERATE, (_e, prompt: string, dataset: CanvasDataset, themeId: CanvasThemeId) =>
     ctx.canvas.generateAiLayout(prompt, dataset, themeId)
+  )
+  ipcMain.handle(IPC_CHANNELS.CANVAS_AI_BEAUTIFY, (_e, project: CanvasProject) =>
+    ctx.canvas.aiBeautifyAndSummarize(project)
   )
   ipcMain.handle(IPC_CHANNELS.CANVAS_LAN_SHARE, async (_e, project: CanvasProject) => {
     const status = ctx.httpServer.getStatus()
@@ -1386,6 +1440,11 @@ export function registerIpcHandlers(ctx: AppContext): void {
       await ctx.httpServer.start(ctx.store.getSettings().httpServerPort || 17890)
     }
     const html = ctx.canvas.buildStandaloneInteractiveHtml(project)
-    return ctx.httpServer.registerSharedScreen(project.id || 'live', html)
+    const reg = ctx.httpServer.registerSharedScreen(project.id || 'live', html)
+    const lanIp = ctx.canvas.getLanIpv4()
+    return {
+      ...reg,
+      lanUrl: reg.url.replace('127.0.0.1', lanIp)
+    }
   })
 }

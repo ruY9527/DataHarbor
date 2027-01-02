@@ -506,8 +506,12 @@ const api: DataHarborApi = {
     save: (project) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_SAVE, project),
     delete: (id) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_DELETE, id),
     exportHtml: (project) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_EXPORT_HTML, project),
+    exportPdf: (project) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_EXPORT_PDF, project),
+    exportFile: (project) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_EXPORT_FILE, project),
+    importFile: () => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_IMPORT_FILE),
     aiGenerate: (prompt, dataset, themeId) =>
       ipcRenderer.invoke(IPC_CHANNELS.CANVAS_AI_GENERATE, prompt, dataset, themeId),
+    aiBeautify: (project) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_AI_BEAUTIFY, project),
     lanShare: (project) => ipcRenderer.invoke(IPC_CHANNELS.CANVAS_LAN_SHARE, project)
   },
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => {

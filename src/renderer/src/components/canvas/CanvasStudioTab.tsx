@@ -58,7 +58,19 @@ const WIDGET_GALLERY: { type: CanvasWidgetType; label: string; group: string; w:
   { type: 'marquee_ticker', label: '跑马灯告警条', group: '表格', w: 900, h: 52 },
   { type: 'filter_pills', label: '全局联动筛选器', group: '交互', w: 900, h: 54 },
   { type: 'rich_text', label: '动态变量结论卡', group: '装饰', w: 460, h: 240 },
-  { type: 'decor_border', label: '科技折角边框容器', group: '装饰', w: 480, h: 300 }
+  { type: 'decor_border', label: '科技折角边框容器', group: '装饰', w: 480, h: 300 },
+  { type: 'combo_dual', label: '柱线双Y轴组合图', group: '高阶', w: 580, h: 340 },
+  { type: 'waterfall', label: '财务利润瀑布图', group: '高阶', w: 540, h: 340 },
+  { type: 'treemap', label: '矩形树图占比', group: '高阶', w: 520, h: 320 },
+  { type: 'word_cloud', label: '高亮词云图', group: '高阶', w: 480, h: 300 },
+  { type: 'bullet', label: '目标对比子弹图', group: '高阶', w: 500, h: 300 },
+  { type: 'gantt', label: '项目排期甘特图', group: '高阶', w: 560, h: 320 },
+  { type: 'calendar_heat', label: '日历热力图', group: '高阶', w: 540, h: 260 },
+  { type: 'stacked_bar', label: '堆叠对比图', group: '高阶', w: 520, h: 320 },
+  { type: 'sign_off', label: '报告签审盖章栏', group: '报告', w: 680, h: 96 },
+  { type: 'qr_badge', label: '二维码分享徽章', group: '报告', w: 300, h: 100 },
+  { type: 'metric_switcher', label: '指标切换器', group: '交互', w: 460, h: 52 },
+  { type: 'date_range_filter', label: '日期区间筛选', group: '交互', w: 480, h: 52 }
 ]
 
 const SNAP = 12
@@ -79,6 +91,11 @@ export const CanvasStudioTab: React.FC = () => {
   const [historyFuture, setHistoryFuture] = useState<CanvasProject[]>([])
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({})
   const [shareUrl, setShareUrl] = useState<string | null>(null)
+  const [copiedStyle, setCopiedStyle] = useState<CanvasWidgetStyle | null>(null)
+  const [aiSummary, setAiSummary] = useState<string | null>(null)
+  const [newCalcName, setNewCalcName] = useState('')
+  const [newCalcFormula, setNewCalcFormula] = useState('')
+  const [activePageIdx, setActivePageIdx] = useState(0)
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{
@@ -405,12 +422,61 @@ export const CanvasStudioTab: React.FC = () => {
   const handleLanShare = async (): Promise<void> => {
     try {
       const res = await window.api.canvas.lanShare(project)
-      setShareUrl(res.url)
-      navigator.clipboard?.writeText(res.url)
-      pushToast({ level: 'success', text: `临时投屏链接已复制：${res.url}` })
+      setShareUrl(res.lanUrl || res.url)
+      navigator.clipboard?.writeText(res.lanUrl || res.url)
+      pushToast({ level: 'success', text: `局域网投屏链接已复制：${res.lanUrl || res.url}` })
     } catch (err) {
       pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
     }
+  }
+
+  const handleExportPdf = async (): Promise<void> => {
+    try {
+      const res = await window.api.canvas.exportPdf(project)
+      if (res) {
+        pushToast({
+          level: 'success',
+          text: `已导出印刷级矢量 PDF (${(res.sizeBytes / 1024).toFixed(1)} KB)：${res.filePath}`
+        })
+      }
+    } catch (err) {
+      pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  const handleAiBeautify = async (): Promise<void> => {
+    try {
+      const res = await window.api.canvas.aiBeautify(project)
+      commitChange(() => res.project)
+      setAiSummary(res.executiveSummary)
+      pushToast({ level: 'success', text: 'AI 已自动对齐全部组件并生成高管执行摘要！' })
+    } catch (err) {
+      pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  const handleAddCalculatedField = (): void => {
+    if (!newCalcName.trim() || !newCalcFormula.trim() || !activeDs) return
+    commitChange((prev) => ({
+      ...prev,
+      datasets: prev.datasets.map((ds) =>
+        ds.id === activeDs.id
+          ? {
+              ...ds,
+              columns: ds.columns.some((c) => c.name === newCalcName.trim())
+                ? ds.columns
+                : [...ds.columns, { name: newCalcName.trim(), kind: 'metric' }],
+              calculatedFields: [
+                ...(ds.calculatedFields ?? []),
+                { name: newCalcName.trim(), formula: newCalcFormula.trim() }
+              ]
+            }
+          : ds
+      )
+    }))
+    pushToast({ level: 'success', text: `已新增零代码计算字段 "${newCalcName.trim()}" = ${newCalcFormula.trim()}` })
+    setNewCalcName('')
+    setNewCalcFormula('')
   }
 
   const activeDs = project.datasets.find((d) => d.id === selectedWidget?.binding?.datasetId) ?? project.datasets[0]
@@ -493,6 +559,14 @@ export const CanvasStudioTab: React.FC = () => {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            onClick={() => void handleAiBeautify()}
+            className="h-7 px-2 rounded border border-violet-500/40 bg-violet-500/15 text-violet-300 hover:bg-violet-500/25 inline-flex items-center gap-1 cursor-pointer"
+            title="AI 一键美学重排 + 自动生成高管执行摘要 (C008/C092)"
+          >
+            ✨ 美化&摘要
+          </button>
+          <button
+            type="button"
             onClick={() => void handleSave()}
             className="h-7 px-2.5 rounded border dh-border-strong dh-elevated inline-flex items-center gap-1 cursor-pointer"
           >
@@ -508,19 +582,30 @@ export const CanvasStudioTab: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => void handleExportPdf()}
+            className="h-7 px-2 rounded border dh-border-strong dh-elevated inline-flex items-center gap-1 cursor-pointer"
+            title="导出原生矢量多页 PDF 汇报文档 (C083)"
+          >
+            <Printer className="w-3.5 h-3.5 text-amber-400" /> PDF
+          </button>
+          <button
+            type="button"
             onClick={() => void handleLanShare()}
             className="h-7 px-2 rounded border dh-border-strong dh-elevated inline-flex items-center gap-1 cursor-pointer"
-            title="生成局域网临时大屏投屏 URL"
+            title="生成局域网真实 IP 临时大屏投屏 URL (C085)"
           >
             <Share2 className="w-3.5 h-3.5 text-cyan-400" /> 投屏
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
-            className="h-7 px-2 rounded border dh-border-strong dh-elevated inline-flex items-center gap-1 cursor-pointer"
-            title="打印 / 另存为 PDF"
+            onClick={async () => {
+              const res = await window.api.canvas.exportFile(project)
+              if (res) pushToast({ level: 'success', text: `已导出工程文件：${res.filePath}` })
+            }}
+            className="h-7 px-2 rounded border dh-border-strong dh-elevated cursor-pointer"
+            title="导出 .dhcanvas 源文件发给同事协同编辑 (C089)"
           >
-            <Printer className="w-3.5 h-3.5" /> PDF
+            .dhcanvas
           </button>
           <button
             type="button"
@@ -536,11 +621,49 @@ export const CanvasStudioTab: React.FC = () => {
       {shareUrl && (
         <div className="px-3 py-1.5 bg-cyan-500/15 border-b border-cyan-500/30 flex items-center justify-between text-[11px]">
           <span>
-            📡 局域网临时投屏已开启：<code className="font-mono text-cyan-300 ml-1">{shareUrl}</code>
+            📡 局域网临时投屏已开启（同 Wi-Fi 电视/手机浏览器可直接打开）：<code className="font-mono text-cyan-300 ml-1">{shareUrl}</code>
           </span>
           <button onClick={() => setShareUrl(null)} className="dh-muted hover:text-current cursor-pointer">
             关闭提示
           </button>
+        </div>
+      )}
+
+      {aiSummary && (
+        <div className="px-3 py-2 bg-violet-500/12 border-b border-violet-500/30 flex items-start justify-between gap-3 text-[11px]">
+          <span className="leading-relaxed">{aiSummary}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => {
+                const id = `w-${Date.now().toString(36)}`
+                commitChange((p) => ({
+                  ...p,
+                  widgets: [
+                    ...p.widgets,
+                    {
+                      id,
+                      type: 'rich_text',
+                      title: 'AI 高管执行摘要',
+                      x: 36,
+                      y: 36,
+                      w: 520,
+                      h: 180,
+                      zIndex: 99,
+                      style: { borderStyle: 'neon-glow', showTitle: true, textContent: aiSummary }
+                    }
+                  ]
+                }))
+                setSelectedId(id)
+                setAiSummary(null)
+              }}
+              className="px-2 py-0.5 rounded bg-violet-600 text-white cursor-pointer"
+            >
+              插入画布
+            </button>
+            <button onClick={() => setAiSummary(null)} className="dh-muted hover:text-current cursor-pointer">
+              ×
+            </button>
+          </div>
         </div>
       )}
 
@@ -727,6 +850,16 @@ export const CanvasStudioTab: React.FC = () => {
                 borderRadius: 12
               }}
             >
+              {/* C003: Live Watermark Overlay */}
+              {project.watermarkText && (
+                <div
+                  className="absolute inset-0 pointer-events-none z-[900] flex items-center justify-center opacity-10 select-none text-5xl font-extrabold tracking-widest -rotate-12"
+                  style={{ color: theme.text }}
+                >
+                  {project.watermarkText}
+                </div>
+              )}
+
               {/* Smart Magnetic Alignment Guides */}
               {guides.x !== undefined && (
                 <div
@@ -789,11 +922,41 @@ export const CanvasStudioTab: React.FC = () => {
             </div>
           </div>
 
-          {/* Floating Zoom & Filter Reset Controls */}
+          {/* Floating Multi-Page Strip, Zoom & Filter Reset Controls */}
           <div
             onClick={(e) => e.stopPropagation()}
             className="fixed bottom-9 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-full border dh-border-strong dh-surface shadow-xl text-[11px]"
           >
+            <div className="inline-flex items-center gap-1 pr-2 border-r dh-border">
+              {(project.pages && project.pages.length > 0 ? project.pages : [{ id: 'p1', name: '第 1 页', widgets: project.widgets }]).map((pg, idx) => (
+                <button
+                  key={pg.id}
+                  onClick={() => {
+                    if (project.pages && project.pages[idx]) {
+                      setActivePageIdx(idx)
+                      setProject((p) => ({ ...p, widgets: p.pages![idx].widgets }))
+                    }
+                  }}
+                  className={`px-2 py-0.5 rounded-full cursor-pointer ${activePageIdx === idx ? 'bg-blue-600 text-white font-medium' : 'dh-muted hover:text-current'}`}
+                >
+                  {pg.name}
+                </button>
+              ))}
+              <button
+                onClick={() => {
+                  const existingPages = project.pages && project.pages.length > 0
+                    ? project.pages.map((pg, i) => (i === activePageIdx ? { ...pg, widgets: project.widgets } : pg))
+                    : [{ id: 'p1', name: '第 1 页', widgets: project.widgets }]
+                  const nextPg = { id: `p-${Date.now().toString(36)}`, name: `第 ${existingPages.length + 1} 页`, widgets: [] }
+                  setProject((p) => ({ ...p, pages: [...existingPages, nextPg], widgets: [] }))
+                  setActivePageIdx(existingPages.length)
+                }}
+                className="px-1.5 py-0.5 rounded-full border dh-border dh-muted hover:text-current cursor-pointer"
+                title="新增报告页 (C001)"
+              >
+                +页
+              </button>
+            </div>
             {activeFilter && (
               <button
                 onClick={() => setActiveFilter(null)}
@@ -844,6 +1007,48 @@ export const CanvasStudioTab: React.FC = () => {
                   </div>
                 </div>
               ))}
+              {/* Report / Global Settings & Zero-Code Calculated Fields */}
+              <div className="p-2.5 rounded-lg border dh-border dh-elevated space-y-2">
+                <div className="font-semibold text-[11px] text-amber-400">报告安全与水印 (C003/C087)</div>
+                <input
+                  value={project.watermarkText ?? ''}
+                  onChange={(e) => setProject((p) => ({ ...p, watermarkText: e.target.value }))}
+                  placeholder="防泄密斜纹水印（如：内部机密）"
+                  className="w-full h-7 px-2 dh-input text-[11px]"
+                />
+                <label className="inline-flex items-center gap-1.5 text-[11px] dh-muted cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(project.maskPiiOnExport)}
+                    onChange={(e) => setProject((p) => ({ ...p, maskPiiOnExport: e.target.checked }))}
+                  />
+                  导出/投屏时自动脱敏敏感列
+                </label>
+              </div>
+
+              <div className="p-2.5 rounded-lg border dh-border dh-elevated space-y-2">
+                <div className="font-semibold text-[11px] text-emerald-400">零代码计算字段 (C021)</div>
+                <input
+                  value={newCalcName}
+                  onChange={(e) => setNewCalcName(e.target.value)}
+                  placeholder="新字段名（如：客单价）"
+                  className="w-full h-7 px-2 dh-input text-[11px]"
+                />
+                <input
+                  value={newCalcFormula}
+                  onChange={(e) => setNewCalcFormula(e.target.value)}
+                  placeholder="公式（如：gmv / orders）"
+                  className="w-full h-7 px-2 dh-input font-mono text-[11px]"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCalculatedField}
+                  className="w-full h-7 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium cursor-pointer"
+                >
+                  + 添加计算字段
+                </button>
+              </div>
+
               <div className="text-[11px] dh-subtle leading-relaxed">
                 💡 点击画布上任意组件即可调整位置、绑定字段胶囊、切换配色边框；或直接点击图表元素体验全屏联动筛选。
               </div>
@@ -861,6 +1066,21 @@ export const CanvasStudioTab: React.FC = () => {
                   </button>
                   <button onClick={() => duplicateWidget(selectedWidget.id)} className="p-1 rounded hover:bg-slate-500/15 cursor-pointer" title="复制组件">
                     <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (copiedStyle) {
+                        updateWidgetStyle(selectedWidget.id, copiedStyle)
+                        pushToast({ level: 'success', text: '已应用格式刷样式！' })
+                      } else {
+                        setCopiedStyle(selectedWidget.style)
+                        pushToast({ level: 'info', text: '已复制当前组件样式，选中目标组件再点格式刷即可粘贴' })
+                      }
+                    }}
+                    className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${copiedStyle ? 'bg-amber-500/20 text-amber-300' : 'hover:bg-slate-500/15 dh-muted'}`}
+                    title="格式刷 (C018)"
+                  >
+                    {copiedStyle ? '粘贴样式' : '格式刷'}
                   </button>
                   <button onClick={() => deleteWidget(selectedWidget.id)} className="p-1 rounded hover:bg-rose-500/15 text-rose-400 cursor-pointer" title="删除组件">
                     <Trash2 className="w-3.5 h-3.5" />
@@ -972,6 +1192,72 @@ export const CanvasStudioTab: React.FC = () => {
                       />
                     </label>
                   </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="block space-y-1">
+                      <span className="dh-subtle">快速表计算 (C022)</span>
+                      <select
+                        value={selectedWidget.binding?.quickCalc ?? 'none'}
+                        onChange={(e) =>
+                          updateWidget(selectedWidget.id, {
+                            binding: {
+                              datasetId: activeDs.id,
+                              aggregation: selectedWidget.binding?.aggregation ?? 'sum',
+                              ...selectedWidget.binding,
+                              quickCalc: e.target.value as 'none' | 'running_total' | 'pct_total' | 'mom_pct'
+                            }
+                          })
+                        }
+                        className="w-full h-7 px-1.5 dh-input"
+                      >
+                        <option value="none">原始值</option>
+                        <option value="running_total">累计求和</option>
+                        <option value="pct_total">占比 (%)</option>
+                        <option value="mom_pct">环比增长 (%)</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="dh-subtle">数值单位 (C058)</span>
+                      <select
+                        value={selectedWidget.binding?.unitScale ?? 'raw'}
+                        onChange={(e) =>
+                          updateWidget(selectedWidget.id, {
+                            binding: {
+                              datasetId: activeDs.id,
+                              aggregation: selectedWidget.binding?.aggregation ?? 'sum',
+                              ...selectedWidget.binding,
+                              unitScale: e.target.value as 'raw' | 'auto' | 'wan' | 'yi'
+                            }
+                          })
+                        }
+                        className="w-full h-7 px-1.5 dh-input"
+                      >
+                        <option value="raw">原值</option>
+                        <option value="auto">智能 万/亿</option>
+                        <option value="wan">强制 万元</option>
+                        <option value="yi">强制 亿元</option>
+                      </select>
+                    </label>
+                  </div>
+                  {(selectedWidget.type === 'data_table' || selectedWidget.type === 'scroll_board') && (
+                    <div className="flex items-center gap-3 pt-1 text-[11px]">
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedWidget.style.showDataBars !== false}
+                          onChange={(e) => updateWidgetStyle(selectedWidget.id, { showDataBars: e.target.checked })}
+                        />
+                        数据条
+                      </label>
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedWidget.style.showTotalRow)}
+                          onChange={(e) => updateWidgetStyle(selectedWidget.id, { showTotalRow: e.target.checked })}
+                        />
+                        合计行
+                      </label>
+                    </div>
+                  )}
                 </div>
               )}
 

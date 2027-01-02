@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import os from 'node:os'
 import type {
   CanvasDataset,
   CanvasProject,
@@ -109,6 +110,80 @@ export class CanvasService {
 
   deleteProject(id: string): void {
     this.store.deleteCanvasProject(id)
+  }
+
+  /** C085: Detect real LAN IPv4 address for meeting-room TV & mobile QR screen sharing */
+  getLanIpv4(): string {
+    const nets = os.networkInterfaces()
+    for (const ifaces of Object.values(nets)) {
+      for (const iface of ifaces ?? []) {
+        if (iface.family === 'IPv4' && !iface.internal) {
+          return iface.address
+        }
+      }
+    }
+    return '127.0.0.1'
+  }
+
+  /** C087: Redact PII columns (phone/email/id_card/password) before offline HTML/PDF/LAN delivery */
+  maskSensitiveProject(project: CanvasProject): CanvasProject {
+    if (!project.maskPiiOnExport) return project
+    const piiRe = /(phone|mobile|tel|email|mail|id_card|ssn|passport|password|secret)/i
+    return {
+      ...project,
+      datasets: project.datasets.map((ds) => ({
+        ...ds,
+        rows: ds.rows.map((row) => {
+          const out: Record<string, string | number | boolean | null> = {}
+          for (const [k, v] of Object.entries(row)) {
+            if (piiRe.test(k) && v !== null && v !== undefined) {
+              const s = String(v)
+              out[k] = s.length > 4 ? `${s.slice(0, 2)}****${s.slice(-2)}` : '****'
+            } else {
+              out[k] = v
+            }
+          }
+          return out
+        })
+      }))
+    }
+  }
+
+  /** C008 + C092 + C093: AI Auto-Beautify (align/snap grid) + Data-Driven Executive Summary */
+  aiBeautifyAndSummarize(project: CanvasProject): { project: CanvasProject; executiveSummary: string } {
+    const snap = 12
+    const aligned = project.widgets.map((w) => ({
+      ...w,
+      x: Math.max(12, Math.round(w.x / snap) * snap),
+      y: Math.max(12, Math.round(w.y / snap) * snap),
+      w: Math.max(120, Math.round(w.w / snap) * snap),
+      h: Math.max(48, Math.round(w.h / snap) * snap)
+    }))
+
+    const ds = project.datasets[0]
+    let executiveSummary = `《${project.name}》共包含 ${aligned.length} 个可视化组件。`
+    if (ds && ds.rows.length > 0) {
+      const metricCol = ds.columns.find((c) => c.kind === 'metric')?.name
+      const dimCol = ds.columns.find((c) => c.kind === 'dimension')?.name
+      if (metricCol) {
+        const nums = ds.rows.map((r) => Number(r[metricCol]) || 0)
+        const sum = nums.reduce((a, b) => a + b, 0)
+        const avg = sum / Math.max(1, nums.length)
+        const max = Math.max(...nums)
+        const maxRow = ds.rows[nums.indexOf(max)]
+        const topLabel = dimCol ? String(maxRow?.[dimCol] ?? '') : ''
+        executiveSummary =
+          `【高管执行摘要】本期「${ds.name}」共统计 ${ds.rows.length} 条业务记录。核心指标 ${metricCol} 累计达成 ${sum.toLocaleString(undefined, { maximumFractionDigits: 2 })}，均值 ${avg.toLocaleString(undefined, { maximumFractionDigits: 2 })}；` +
+          `单项峰值达到 ${max.toLocaleString(undefined, { maximumFractionDigits: 2 })}${topLabel ? `（由「${topLabel}」贡献）` : ''}，较均值高出 ${avg > 0 ? Math.round(((max - avg) / avg) * 100) : 0}%。建议重点关注头部优势维度持续放大，并对低于均值项制定专项复盘动作。`
+      }
+    }
+
+    const updated: CanvasProject = {
+      ...project,
+      widgets: aligned,
+      updatedAt: Date.now()
+    }
+    return { project: updated, executiveSummary }
   }
 
   /**
@@ -306,10 +381,14 @@ export class CanvasService {
    * Killer Feature: Compile an entire CanvasProject into a SINGLE self-contained offline `.html` file.
    * Zero external CDN requests, full interactive hover tooltips, click cross-filtering, F11 fullscreen auto-scale.
    */
-  buildStandaloneInteractiveHtml(project: CanvasProject): string {
+  buildStandaloneInteractiveHtml(rawProject: CanvasProject): string {
+    const project = this.maskSensitiveProject(rawProject)
     const theme = STANDALONE_THEMES[project.themeId] ?? STANDALONE_THEMES['cyber-command']
     const safeProjectJson = JSON.stringify(project).replace(/<\/script>/gi, '<\\/script>')
     const safeThemeJson = JSON.stringify(theme)
+    const watermarkHtml = project.watermarkText
+      ? `<div style="position:fixed;inset:0;pointer-events:none;z-index:900;opacity:0.09;background-image:repeating-linear-gradient(-30deg,transparent,transparent 140px,rgba(255,255,255,0.03) 140px,rgba(255,255,255,0.03) 141px);display:flex;align-items:center;justify-content:center;font-size:48px;font-weight:800;letter-spacing:10px;transform:rotate(-24deg);color:${theme.text}">${project.watermarkText.replace(/[<>&"]/g, '')}</div>`
+      : ''
 
     return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -348,9 +427,13 @@ export class CanvasService {
 </style>
 </head>
 <body>
+${watermarkHtml}
 <div id="viewport"><div id="canvas"></div></div>
+<canvas id="penLayer" style="position:fixed;inset:0;z-index:950;pointer-events:none"></canvas>
 <div id="tooltip"></div>
 <div id="toolbar">
+  <button onclick="togglePen()">荧光笔 (P)</button>
+  <button onclick="clearPen()">清屏 (C)</button>
   <button onclick="resetFilter()">重置联动筛选</button>
   <button onclick="toggleFull()">全屏演示 (F11)</button>
 </div>
@@ -409,6 +492,24 @@ function setFilter(datasetId, field, value) {
 }
 function resetFilter() { activeFilter = null; render(); }
 function toggleFull() { if (!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen(); }
+let penOn = false, drawing = false;
+const penCanvas = document.getElementById('penLayer');
+const penCtx = penCanvas.getContext('2d');
+function resizePen() { penCanvas.width = window.innerWidth; penCanvas.height = window.innerHeight; }
+resizePen(); window.addEventListener('resize', resizePen);
+function togglePen() { penOn = !penOn; penCanvas.style.pointerEvents = penOn ? 'auto' : 'none'; penCanvas.style.cursor = penOn ? 'crosshair' : 'default'; }
+function clearPen() { penCtx.clearRect(0, 0, penCanvas.width, penCanvas.height); }
+penCanvas.addEventListener('pointerdown', e => { if (!penOn) return; drawing = true; penCtx.beginPath(); penCtx.moveTo(e.clientX, e.clientY); });
+penCanvas.addEventListener('pointermove', e => { if (!drawing) return; penCtx.strokeStyle = '#f43f5e'; penCtx.lineWidth = 4; penCtx.lineCap = 'round'; penCtx.lineTo(e.clientX, e.clientY); penCtx.stroke(); });
+window.addEventListener('pointerup', () => { drawing = false; });
+window.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'p') togglePen(); if (e.key.toLowerCase() === 'c') clearPen(); });
+// C070: URL query param pre-filtering (?field=value)
+try {
+  const qs = new URLSearchParams(window.location.search);
+  for (const [k, v] of qs.entries()) {
+    if (k !== 'token' && PROJECT.datasets[0]) { activeFilter = { datasetId: PROJECT.datasets[0].id, field: k, value: v }; break; }
+  }
+} catch {}
 
 function showTip(e, text) {
   const tip = document.getElementById('tooltip');

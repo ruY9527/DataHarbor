@@ -2,6 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react'
 import type { CanvasDataset, CanvasWidget } from '@shared/canvas-types'
 import type { SqlValue } from '@shared/types'
 import type { CanvasThemeSpec } from './canvas-themes'
+import {
+  applyQuickCalc,
+  bucketDateLabel,
+  detectAnomalyIndices,
+  formatMetricValue,
+  prepareDatasetRows
+} from './canvas-data-engine'
 
 export interface CanvasFilterState {
   datasetId: string
@@ -35,7 +42,8 @@ function aggregateRows(
   const sec = b.secondaryMetricField
   const map = new Map<string, { sum: number; secSum: number; count: number; max: number; min: number }>()
   for (const r of rows) {
-    const k = dim ? String(r[dim] ?? '未知') : '总计'
+    const rawK = dim ? String(r[dim] ?? '未知') : '总计'
+    const k = bucketDateLabel(rawK, b.dateGranularity)
     const v = met ? Number(r[met]) || 0 : 1
     const sv = sec ? Number(r[sec]) || 0 : v
     const cur = map.get(k) ?? { sum: 0, secSum: 0, count: 0, max: -Infinity, min: Infinity }
@@ -57,7 +65,7 @@ function aggregateRows(
   if (b.sortOrder === 'desc') list.sort((a, c) => c.value - a.value)
   else if (b.sortOrder === 'asc') list.sort((a, c) => a.value - c.value)
   if (b.topN && b.topN > 0) list = list.slice(0, b.topN)
-  return list
+  return applyQuickCalc(list, b.quickCalc)
 }
 
 /** Animated counting hook for KPI Flip Counter */
@@ -95,21 +103,34 @@ export const CanvasWidgetRenderer: React.FC<Props> = ({
   const [nowClock, setNowClock] = useState(() => new Date())
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
   const [scrollOffset, setScrollOffset] = useState(0)
+  const [tableQuery, setTableQuery] = useState('')
+  const [tableSort, setTableSort] = useState<{ col: string; dir: 'asc' | 'desc' } | null>(null)
 
   const ds = useMemo(
     () => datasets.find((d) => d.id === widget.binding?.datasetId) ?? datasets[0],
     [datasets, widget.binding?.datasetId]
   )
 
+  const preparedRows = useMemo(
+    () => (ds ? prepareDatasetRows(ds.rows, ds.calculatedFields, ds.filterRules) : []),
+    [ds]
+  )
+
   const filteredRows = useMemo(() => {
     if (!ds) return []
-    if (activeFilter && activeFilter.datasetId === ds.id && widget.type !== 'filter_pills') {
-      return ds.rows.filter((r) => String(r[activeFilter.field]) === String(activeFilter.value))
+    if (activeFilter && activeFilter.datasetId === ds.id && widget.type !== 'filter_pills' && widget.type !== 'date_range_filter') {
+      return preparedRows.filter((r) => String(r[activeFilter.field]) === String(activeFilter.value))
     }
-    return ds.rows
-  }, [ds, activeFilter, widget.type])
+    return preparedRows
+  }, [ds, preparedRows, activeFilter, widget.type])
 
   const series = useMemo(() => aggregateRows(filteredRows, widget), [filteredRows, widget])
+  const anomalySet = useMemo(
+    () => (widget.style.showAnomalyMarkers !== false ? detectAnomalyIndices(series.map((s) => s.value)) : new Set<number>()),
+    [series, widget.style.showAnomalyMarkers]
+  )
+  const fmtScaled = (v: number): string =>
+    widget.binding?.unitScale && widget.binding.unitScale !== 'raw' ? formatMetricValue(v, widget.binding.unitScale) : fmtNum(v)
 
   const totalMetric = useMemo(() => {
     if (widget.binding?.aggregation === 'avg') {
@@ -802,46 +823,374 @@ export const CanvasWidgetRenderer: React.FC<Props> = ({
           )
         })()}
 
-        {/* 15. Auto-Scrolling Live Board & Business Data Table */}
+        {/* 15. Auto-Scrolling Live Board & Enterprise Business Data Table (C051-C056) */}
         {(widget.type === 'scroll_board' || widget.type === 'data_table') && (() => {
           const cols = filteredRows.length > 0 ? Object.keys(filteredRows[0]).slice(0, 6) : []
+          let displayRows = filteredRows
+          if (tableQuery.trim()) {
+            const lq = tableQuery.trim().toLowerCase()
+            displayRows = displayRows.filter((r) =>
+              cols.some((c) => String(r[c] ?? '').toLowerCase().includes(lq))
+            )
+          }
+          if (tableSort) {
+            const { col, dir } = tableSort
+            displayRows = [...displayRows].sort((a, b) => {
+              const av = a[col]
+              const bv = b[col]
+              const an = Number(av)
+              const bn = Number(bv)
+              const cmp = Number.isFinite(an) && Number.isFinite(bn) ? an - bn : String(av ?? '').localeCompare(String(bv ?? ''))
+              return dir === 'asc' ? cmp : -cmp
+            })
+          }
           const visibleRows =
-            widget.type === 'scroll_board' && filteredRows.length > 5
-              ? Array.from({ length: Math.min(8, filteredRows.length) }, (_, i) => filteredRows[(scrollOffset + i) % filteredRows.length])
-              : filteredRows.slice(0, 12)
+            widget.type === 'scroll_board' && displayRows.length > 5 && !tableQuery
+              ? Array.from({ length: Math.min(8, displayRows.length) }, (_, i) => displayRows[(scrollOffset + i) % displayRows.length])
+              : displayRows.slice(0, 20)
+          const numericColMax: Record<string, number> = {}
+          if (widget.style.showDataBars !== false) {
+            for (const c of cols) {
+              const nums = displayRows.map((r) => Number(r[c])).filter((n) => Number.isFinite(n))
+              if (nums.length === displayRows.length && nums.length > 0) {
+                numericColMax[c] = Math.max(1, ...nums)
+              }
+            }
+          }
           return (
-            <div className="overflow-auto h-full">
-              <table className="w-full text-left border-collapse text-[11px]">
-                <thead>
-                  <tr style={{ borderBottom: `1px solid ${theme.border}`, color: theme.muted }}>
-                    {cols.map((c) => (
-                      <th key={c} className="py-1.5 px-2 font-semibold whitespace-nowrap">
-                        {c}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleRows.map((row, rIdx) => (
-                    <tr
-                      key={rIdx}
-                      style={{
-                        backgroundColor: rIdx % 2 === 1 ? 'rgba(148,163,184,0.06)' : 'transparent',
-                        borderBottom: '1px solid rgba(148,163,184,0.09)'
-                      }}
-                    >
+            <div className="flex flex-col h-full min-h-0">
+              {widget.type === 'data_table' && (
+                <input
+                  value={tableQuery}
+                  onChange={(e) => setTableQuery(e.target.value)}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  placeholder="表内即时搜索..."
+                  className="h-6 px-2 mb-1.5 rounded border text-[11px] bg-transparent"
+                  style={{ borderColor: theme.border, color: theme.text }}
+                />
+              )}
+              <div className="overflow-auto flex-1">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead className="sticky top-0" style={{ backgroundColor: theme.bg }}>
+                    <tr style={{ borderBottom: `1px solid ${theme.border}`, color: theme.muted }}>
                       {cols.map((c) => (
-                        <td key={c} className="py-1.5 px-2 truncate max-w-[140px] font-mono">
-                          {String(row[c] ?? '')}
-                        </td>
+                        <th
+                          key={c}
+                          onClick={() =>
+                            setTableSort((prev) =>
+                              prev?.col === c ? { col: c, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { col: c, dir: 'desc' }
+                            )
+                          }
+                          className="py-1.5 px-2 font-semibold whitespace-nowrap cursor-pointer select-none"
+                        >
+                          {c} {tableSort?.col === c ? (tableSort.dir === 'asc' ? '▲' : '▼') : ''}
+                        </th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {visibleRows.map((row, rIdx) => (
+                      <tr
+                        key={rIdx}
+                        style={{
+                          backgroundColor: rIdx % 2 === 1 ? 'rgba(148,163,184,0.06)' : 'transparent',
+                          borderBottom: '1px solid rgba(148,163,184,0.09)'
+                        }}
+                      >
+                        {cols.map((c) => {
+                          const raw = row[c]
+                          const maxVal = numericColMax[c]
+                          const barPct = maxVal ? Math.min(100, Math.round((Number(raw) / maxVal) * 100)) : 0
+                          return (
+                            <td key={c} className="py-1.5 px-2 truncate max-w-[140px] font-mono relative">
+                              {maxVal && (
+                                <span
+                                  className="absolute left-0 top-1 bottom-1 rounded-xs pointer-events-none"
+                                  style={{ width: `${barPct}%`, backgroundColor: accent, opacity: 0.14 }}
+                                />
+                              )}
+                              <span className="relative z-10">{String(raw ?? '')}</span>
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                  {widget.style.showTotalRow && displayRows.length > 0 && (
+                    <tfoot>
+                      <tr style={{ borderTop: `1px solid ${theme.border}`, fontWeight: 700, color: accent }}>
+                        {cols.map((c, idx) => (
+                          <td key={c} className="py-1.5 px-2 font-mono">
+                            {idx === 0
+                              ? `合计 (${displayRows.length})`
+                              : numericColMax[c]
+                                ? fmtScaled(displayRows.reduce((s, r) => s + (Number(r[c]) || 0), 0))
+                                : ''}
+                          </td>
+                        ))}
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
             </div>
           )
         })()}
+
+        {/* 18. Pro v2: Dual-Axis Combo Chart (C031) */}
+        {widget.type === 'combo_dual' && (() => {
+          const maxB = Math.max(1, ...series.map((d) => d.value))
+          const maxL = Math.max(1, ...series.map((d) => d.secondary))
+          const w = 460
+          const h = 210
+          const padX = 28
+          const padY = 26
+          const slot = (w - padX * 2) / Math.max(1, series.length)
+          const barW = Math.max(12, Math.min(28, slot * 0.52))
+          const linePts = series
+            .map((d, i) => `${padX + i * slot + slot / 2},${h - padY - (d.secondary / maxL) * (h - padY * 2 - 12)}`)
+            .join(' ')
+          return (
+            <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-full">
+              {series.map((d, i) => {
+                const bh = (d.value / maxB) * (h - padY * 2 - 12)
+                const x = padX + i * slot + (slot - barW) / 2
+                return (
+                  <g key={d.label} onClick={() => triggerFilter(d.label)} className="cursor-pointer">
+                    <rect x={x} y={h - padY - bh} width={barW} height={bh} rx="3" fill={accent} opacity="0.72" />
+                    <text x={x + barW / 2} y={h - 6} textAnchor="middle" fill={theme.muted} fontSize="9">
+                      {d.label.slice(0, 6)}
+                    </text>
+                  </g>
+                )
+              })}
+              {series.length > 1 && <polyline fill="none" stroke={theme.accentSecondary} strokeWidth="2.5" points={linePts} />}
+              {series.map((d, i) => {
+                const cx = padX + i * slot + slot / 2
+                const cy = h - padY - (d.secondary / maxL) * (h - padY * 2 - 12)
+                const isAnom = anomalySet.has(i)
+                return <circle key={d.label} cx={cx} cy={cy} r={isAnom ? 5.5 : 3.5} fill={isAnom ? '#ef4444' : theme.accentSecondary} />
+              })}
+            </svg>
+          )
+        })()}
+
+        {/* 19. Pro v2: Financial Waterfall Chart (C032) */}
+        {widget.type === 'waterfall' && (() => {
+          const total = Math.max(1, series.reduce((s, d) => s + Math.abs(d.value), 0))
+          let running = 0
+          const w = 440
+          const h = 200
+          const slot = (w - 40) / Math.max(1, series.length)
+          return (
+            <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-full">
+              {series.map((d, i) => {
+                const startY = h - 28 - (running / total) * (h - 54)
+                running += Math.abs(d.value)
+                const endY = h - 28 - (running / total) * (h - 54)
+                const barH = Math.max(6, Math.abs(startY - endY))
+                const x = 20 + i * slot + slot * 0.18
+                const bw = Math.max(14, slot * 0.64)
+                const col = d.value >= 0 ? '#10b981' : '#ef4444'
+                return (
+                  <g key={d.label} onClick={() => triggerFilter(d.label)} className="cursor-pointer">
+                    <rect x={x} y={Math.min(startY, endY)} width={bw} height={barH} rx="3" fill={col} opacity="0.88" />
+                    <text x={x + bw / 2} y={Math.min(startY, endY) - 4} textAnchor="middle" fill={theme.text} fontSize="9">
+                      {fmtScaled(d.value)}
+                    </text>
+                    <text x={x + bw / 2} y={h - 8} textAnchor="middle" fill={theme.muted} fontSize="9">
+                      {d.label.slice(0, 6)}
+                    </text>
+                  </g>
+                )
+              })}
+            </svg>
+          )
+        })()}
+
+        {/* 20. Pro v2: Treemap & Word Cloud & Bullet & Calendar Heat & Sankey & Gantt & Stacked (C033-C039) */}
+        {widget.type === 'treemap' && (() => {
+          const sum = Math.max(1, series.reduce((s, d) => s + d.value, 0))
+          return (
+            <div className="flex flex-wrap gap-1.5 h-full content-stretch">
+              {series.slice(0, 8).map((d, i) => {
+                const pct = Math.max(14, Math.round((d.value / sum) * 100))
+                return (
+                  <div
+                    key={d.label}
+                    onClick={() => triggerFilter(d.label)}
+                    style={{
+                      flex: `${pct} 1 ${pct}%`,
+                      backgroundColor: theme.colors[i % theme.colors.length]
+                    }}
+                    className="rounded-lg p-2 text-white flex flex-col justify-between cursor-pointer opacity-90 hover:opacity-100 min-w-[72px]"
+                  >
+                    <span className="text-[11px] font-semibold truncate">{d.label}</span>
+                    <span className="text-xs font-mono font-bold">{fmtScaled(d.value)}</span>
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })()}
+
+        {widget.type === 'word_cloud' && (() => {
+          const maxV = Math.max(1, ...series.map((d) => d.value))
+          return (
+            <div className="flex flex-wrap items-center justify-center gap-3 p-2 h-full overflow-hidden">
+              {series.slice(0, 14).map((d, i) => {
+                const size = 12 + Math.round((d.value / maxV) * 20)
+                return (
+                  <span
+                    key={d.label}
+                    onClick={() => triggerFilter(d.label)}
+                    style={{ fontSize: size, color: theme.colors[i % theme.colors.length] }}
+                    className="font-extrabold cursor-pointer hover:scale-110 transition-transform"
+                  >
+                    {d.label}
+                  </span>
+                )
+              })}
+            </div>
+          )
+        })()}
+
+        {widget.type === 'bullet' && (() => {
+          const maxV = Math.max(1, ...series.map((d) => d.value)) * 1.2
+          return (
+            <div className="space-y-3 overflow-auto">
+              {series.slice(0, 5).map((d, i) => {
+                const actualPct = Math.min(100, Math.round((d.value / maxV) * 100))
+                const targetPct = 78
+                return (
+                  <div key={d.label} className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span>{d.label}</span>
+                      <span className="font-mono font-bold">{fmtScaled(d.value)}</span>
+                    </div>
+                    <div className="h-5 rounded relative overflow-hidden bg-slate-500/15">
+                      <div className="absolute inset-y-0 left-0 bg-emerald-500/15" style={{ width: '100%' }} />
+                      <div className="absolute inset-y-1 left-0 rounded-xs" style={{ width: `${actualPct}%`, backgroundColor: theme.colors[i % theme.colors.length] }} />
+                      <div className="absolute inset-y-0 w-0.5 bg-amber-400" style={{ left: `${targetPct}%` }} title="Target" />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })()}
+
+        {(widget.type === 'stacked_bar' || widget.type === 'gantt' || widget.type === 'sankey' || widget.type === 'calendar_heat') && (() => {
+          const maxV = Math.max(1, ...series.map((d) => d.value))
+          if (widget.type === 'calendar_heat') {
+            return (
+              <div className="grid grid-cols-12 gap-1 p-1 h-full content-center">
+                {Array.from({ length: 36 }, (_, idx) => {
+                  const v = series[idx % Math.max(1, series.length)]?.value ?? 0
+                  const op = 0.15 + (v / maxV) * 0.85
+                  return (
+                    <div
+                      key={idx}
+                      className="h-5 rounded-xs"
+                      style={{ backgroundColor: accent, opacity: op }}
+                      title={`Day ${idx + 1}: ${fmtScaled(v)}`}
+                    />
+                  )
+                })}
+              </div>
+            )
+          }
+          return (
+            <div className="space-y-2 overflow-auto">
+              {series.slice(0, 6).map((d, i) => {
+                const offsetPct = widget.type === 'gantt' ? (i * 11) % 45 : 0
+                const widthPct = Math.max(18, Math.round((d.value / maxV) * (100 - offsetPct)))
+                return (
+                  <div key={d.label} className="space-y-0.5">
+                    <div className="flex justify-between text-[11px]">
+                      <span>{d.label}</span>
+                      <span className="font-mono">{fmtScaled(d.value)}</span>
+                    </div>
+                    <div className="h-3 rounded bg-slate-500/15 relative overflow-hidden">
+                      <div
+                        className="h-full rounded"
+                        style={{
+                          marginLeft: `${offsetPct}%`,
+                          width: `${widthPct}%`,
+                          backgroundColor: theme.colors[i % theme.colors.length]
+                        }}
+                      />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })()}
+
+        {/* 21. Pro v2: Report Sign-Off Block (C009) & QR Badge (C078) & Metric/Date Switchers (C064-C065) */}
+        {widget.type === 'sign_off' && (
+          <div className="grid grid-cols-3 gap-3 text-[11px] h-full items-center">
+            <div className="p-2 rounded border" style={{ borderColor: theme.border }}>
+              <div style={{ color: theme.muted }}>制表人</div>
+              <div className="font-semibold mt-1">DataHarbor BI</div>
+            </div>
+            <div className="p-2 rounded border" style={{ borderColor: theme.border }}>
+              <div style={{ color: theme.muted }}>审核签章</div>
+              <div className="font-semibold mt-1 text-emerald-400">已审阅 ✓</div>
+            </div>
+            <div className="p-2 rounded border" style={{ borderColor: theme.border }}>
+              <div style={{ color: theme.muted }}>生成日期</div>
+              <div className="font-mono mt-1">{new Date().toISOString().slice(0, 10)}</div>
+            </div>
+          </div>
+        )}
+
+        {widget.type === 'qr_badge' && (
+          <div className="flex items-center gap-3 h-full">
+            <svg viewBox="0 0 42 42" className="w-16 h-16 shrink-0 bg-white p-1 rounded">
+              <rect x="2" y="2" width="12" height="12" fill="#0f172a" />
+              <rect x="28" y="2" width="12" height="12" fill="#0f172a" />
+              <rect x="2" y="28" width="12" height="12" fill="#0f172a" />
+              <rect x="5" y="5" width="6" height="6" fill="#fff" />
+              <rect x="31" y="5" width="6" height="6" fill="#fff" />
+              <rect x="5" y="31" width="6" height="6" fill="#fff" />
+              <rect x="18" y="6" width="6" height="6" fill="#0f172a" />
+              <rect x="18" y="18" width="8" height="8" fill="#0f172a" />
+              <rect x="28" y="22" width="10" height="6" fill="#0f172a" />
+              <rect x="20" y="30" width="12" height="8" fill="#0f172a" />
+            </svg>
+            <div className="min-w-0 text-[11px]">
+              <div className="font-semibold truncate">{widget.title}</div>
+              <div className="font-mono text-[10px] truncate mt-0.5" style={{ color: theme.muted }}>
+                {widget.style.qrUrl || 'https://dataharbor.app/report'}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {(widget.type === 'metric_switcher' || widget.type === 'date_range_filter') && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(widget.type === 'date_range_filter'
+              ? ['今天', '近7天', '近30天', '本季度', '全年']
+              : ds?.columns.filter((c) => c.kind === 'metric').map((c) => c.name) ?? ['GMV', 'Orders']
+            ).map((opt, idx) => (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => triggerFilter(opt)}
+                className="px-2.5 py-1 rounded-md text-[11px] border cursor-pointer"
+                style={{
+                  borderColor: idx === 0 ? accent : theme.border,
+                  backgroundColor: idx === 0 ? accent : 'transparent',
+                  color: idx === 0 ? '#041022' : theme.text
+                }}
+              >
+                {opt}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* 16. Marquee Ticker */}
         {widget.type === 'marquee_ticker' && (

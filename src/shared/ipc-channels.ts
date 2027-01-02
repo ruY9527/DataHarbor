@@ -310,7 +310,11 @@ export const IPC_CHANNELS = {
   CANVAS_SAVE: 'canvas:save',
   CANVAS_DELETE: 'canvas:delete',
   CANVAS_EXPORT_HTML: 'canvas:exportHtml',
+  CANVAS_EXPORT_PDF: 'canvas:exportPdf',
+  CANVAS_EXPORT_FILE: 'canvas:exportFile',
+  CANVAS_IMPORT_FILE: 'canvas:importFile',
   CANVAS_AI_GENERATE: 'canvas:aiGenerate',
+  CANVAS_AI_BEAUTIFY: 'canvas:aiBeautify',
   CANVAS_LAN_SHARE: 'canvas:lanShare'
 } as const
 
