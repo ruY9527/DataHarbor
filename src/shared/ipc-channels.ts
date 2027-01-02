@@ -295,7 +295,15 @@ export const IPC_CHANNELS = {
   V6_GIS_GEOFENCE_SQL: 'v6:gisGeofenceSql',
   V6_GIS_TRAJECTORY: 'v6:gisTrajectory',
   V6_WORKFLOW_RUN: 'v6:workflowRun',
-  V6_ECOSYSTEM_BUILD: 'v6:ecosystemBuild'
+  V6_ECOSYSTEM_BUILD: 'v6:ecosystemBuild',
+
+  // Core Objects, DB/Schema & DCL Management (G001-G040)
+  OBJ_GET_DEFINITION: 'obj:getDefinition',
+  OBJ_RUN_ROUTINE: 'obj:runRoutine',
+  OBJ_MANAGE_ACTION: 'obj:manageAction',
+  DB_MANAGE_ACTION: 'db:manageAction',
+  DCL_LIST_USERS: 'dcl:listUsers',
+  DCL_EXECUTE: 'dcl:execute'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]

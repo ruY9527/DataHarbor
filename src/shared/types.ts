@@ -356,6 +356,8 @@ export interface QueryResult {
   message?: string
   planJson?: unknown
   executedSql: string
+  /** G051: Additional result sets when multiple SQL statements are executed together */
+  extraResults?: QueryResult[]
 }
 
 /** F041: Multi-statement execution result */
@@ -508,6 +510,10 @@ export interface TableDesignerChange {
   checkConstraints?: { name: string; expression: string }[]
   tableComment?: string
   partitionClause?: string
+  engine?: string
+  charset?: string
+  collation?: string
+  autoIncrementStart?: number
 }
 
 export interface ColumnDiff {
@@ -1860,6 +1866,14 @@ export interface DataHarborApi {
     gisTrajectory: (points: { lng: number; lat: number; ts?: number }[]) => Promise<{ totalDistanceKm: number; avgSpeedKmh: number; driftIndices: number[]; stayPoints: { lng: number; lat: number; count: number }[]; geohashHeat: { hash: string; count: number }[] }>
     workflowRun: (nodes: { id: string; type: 'trigger' | 'sql' | 'transform' | 'condition' | 'webhook'; label: string; config?: Record<string, string> }[], edges: { from: string; to: string }[]) => Promise<{ ok: boolean; executionOrder: string[]; logs: { nodeId: string; label: string; status: string; output: string; durationMs: number }[]; webhookPayload?: string }>
     ecosystemBuild: (kind: 'plugin_scaffold' | 'cli_ci' | 'team_bundle' | 'e2e_sync' | 'deep_link' | 'event_hook', options: { name?: string; secret?: string; connectionId?: string; table?: string }) => Promise<{ title: string; content: string; metadata: Record<string, string> }>
+  }
+  coreObjects: {
+    getDefinition: (connectionId: string, database: string, objType: DbObjectType, objName: string, schema?: string) => Promise<{ ddl: string; parameters: { name: string; dataType: string; mode: 'IN' | 'OUT' | 'INOUT' }[]; returnType?: string; metadata?: Record<string, string> }>
+    runRoutine: (connectionId: string, database: string, objType: 'function' | 'procedure', objName: string, args: SqlValue[], schema?: string) => Promise<QueryResult>
+    manageObject: (connectionId: string, database: string, action: 'drop' | 'refresh_mview' | 'enable_event' | 'disable_event' | 'alter_sequence', objType: DbObjectType, objName: string, options?: { schema?: string; restartValue?: number }) => Promise<{ sql: string; message: string }>
+    manageDatabase: (connectionId: string, action: 'create_db' | 'drop_db' | 'create_schema' | 'drop_schema', name: string, options?: { database?: string; charset?: string; collation?: string; owner?: string }) => Promise<{ sql: string; message: string }>
+    listUsers: (connectionId: string) => Promise<{ name: string; host?: string; isSuperuser?: boolean; locked?: boolean; plugin?: string; grants?: string[] }[]>
+    executeDcl: (connectionId: string, sql: string) => Promise<{ sql: string; message: string }>
   }
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => () => void
   onScriptProgress?: (callback: (ev: ScriptProgressEvent) => void) => () => void

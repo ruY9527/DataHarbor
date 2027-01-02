@@ -225,8 +225,7 @@ export class SqliteDriver implements DbDriver {
       }
     }
 
-    let lastResult: QueryResult | null = null
-    let totalAffected = 0
+    const allResults: QueryResult[] = []
 
     for (const stmtSql of statements) {
       if (this.cancelledQueries.has(req.queryId)) {
@@ -234,6 +233,7 @@ export class SqliteDriver implements DbDriver {
         throw new Error('Query cancelled by user.')
       }
 
+      const stmtStart = Date.now()
       const limited = applySafeLimit(stmtSql, req.limit, req.allowUnsafe)
       const execSql = limited.sql
       const limitApplied = limited.limitApplied
@@ -251,38 +251,37 @@ export class SqliteDriver implements DbDriver {
           }
           return mapped
         })
-        lastResult = {
+        allResults.push({
           queryId: req.queryId,
           columns: colDefs,
           rows,
           rowCount: rows.length,
-          durationMs: Date.now() - start,
+          durationMs: Date.now() - stmtStart,
           truncated,
           limitApplied,
           executedSql: stmtSql,
           message: truncated
             ? `Returned ${rows.length} rows (limited to ${limitApplied}).`
             : `Returned ${rows.length} rows.`
-        }
+        })
       } else {
         const info = stmt.run()
-        totalAffected += info.changes
-        lastResult = {
+        allResults.push({
           queryId: req.queryId,
           columns: [],
           rows: [],
           rowCount: 0,
-          affectedRows: totalAffected,
-          durationMs: Date.now() - start,
+          affectedRows: info.changes,
+          durationMs: Date.now() - stmtStart,
           executedSql: stmtSql,
           message: `OK, ${info.changes} row(s) affected.`
-        }
+        })
       }
     }
 
     this.cancelledQueries.delete(req.queryId)
-    return (
-      lastResult ?? {
+    if (allResults.length === 0) {
+      return {
         queryId: req.queryId,
         columns: [],
         rows: [],
@@ -290,7 +289,11 @@ export class SqliteDriver implements DbDriver {
         durationMs: Date.now() - start,
         executedSql: req.sql
       }
-    )
+    }
+    const primary = allResults[0]
+    return allResults.length > 1
+      ? { ...primary, durationMs: Date.now() - start, extraResults: allResults.slice(1) }
+      : primary
   }
 
   async cancelQuery(queryId: string): Promise<boolean> {

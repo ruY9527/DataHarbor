@@ -80,6 +80,22 @@ export const ObjectExplorer: React.FC = () => {
   const [favorites, setFavorites] = useState<FavoriteObject[]>([])
   const [extendedByKey, setExtendedByKey] = useState<Record<string, ObjectMeta[]>>({})
   const [redisTreeByKey, setRedisTreeByKey] = useState<Record<string, RedisNamespaceNode[]>>({})
+  const [hideSystemDbs, setHideSystemDbs] = useState(false)
+  const [routineRunner, setRoutineRunner] = useState<{
+    connId: string
+    dbName: string
+    obj: ObjectMeta
+    params: { name: string; dataType: string; mode: 'IN' | 'OUT' | 'INOUT' }[]
+    values: string[]
+    returnType?: string
+    resultText?: string
+  } | null>(null)
+  const [newDbModal, setNewDbModal] = useState<{ connId: string; name: string; charset: string } | null>(null)
+  const [dclModal, setDclModal] = useState<{
+    connId: string
+    users: { name: string; host?: string; isSuperuser?: boolean; locked?: boolean; plugin?: string }[]
+    dclSql: string
+  } | null>(null)
   const [ctxMenu, setCtxMenu] = useState<{
     conn: ConnectionConfig
     dbName: string
@@ -412,7 +428,15 @@ export const ObjectExplorer: React.FC = () => {
 
         {isOpen && isConnected && (
           <div className="ml-4 border-l dh-border pl-1.5 mt-0.5 space-y-0.5">
-            {dbs.map((db) => {
+            {dbs
+              .filter(
+                (db) =>
+                  !hideSystemDbs ||
+                  !['information_schema', 'performance_schema', 'mysql', 'sys', 'pg_catalog'].includes(
+                    db.name.toLowerCase()
+                  )
+              )
+              .map((db) => {
               const dbKey = `db:${conn.id}:${db.name}`
               const dbOpen = Boolean(expanded[dbKey])
               const allObjs = objectsByKey[`${conn.id}::${db.name}::`] ?? []
@@ -486,19 +510,54 @@ export const ObjectExplorer: React.FC = () => {
                               {views.map((v) => renderObject(conn, db.name, v))}
                             </div>
                           )}
-                          {/* O024: Extended Objects (Routines / Triggers / Sequences) */}
+                          {/* O024 + G001-G010: Extended Objects (Functions / Procedures / Triggers / Sequences / Events) */}
                           {routines.length > 0 && (
                             <div className="pt-1">
                               <div className="px-1.5 text-[10px] uppercase dh-subtle font-semibold">
-                                Routines ({routines.length})
+                                Functions & Procedures ({routines.length})
                               </div>
                               {routines.map((r) => (
                                 <div
                                   key={r.name}
-                                  className="px-2 py-0.5 text-[11px] dh-muted hover:bg-slate-500/10 rounded cursor-pointer truncate"
-                                  onClick={() => openSqlTab(conn.id, db.name, r.definition || `-- ${r.name}`, r.name)}
+                                  className="group flex items-center justify-between gap-1 px-2 py-0.5 text-[11px] dh-muted hover:bg-slate-500/10 rounded cursor-pointer"
                                 >
-                                  ƒ {r.name}
+                                  <span
+                                    className="truncate flex-1"
+                                    title="Click to inspect & edit source definition"
+                                    onClick={async () => {
+                                      try {
+                                        const def = await window.api.coreObjects.getDefinition(conn.id, db.name, r.type, r.name, r.schema)
+                                        openSqlTab(conn.id, db.name, def.ddl, `${r.name} (${r.type})`)
+                                      } catch (err) {
+                                        pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
+                                      }
+                                    }}
+                                  >
+                                    ƒ {r.name}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="hidden group-hover:inline-flex px-1 py-0.2 rounded bg-blue-600 text-white text-[9.5px] cursor-pointer"
+                                    title="Run Function / Procedure with Parameters (G003)"
+                                    onClick={async (e) => {
+                                      e.stopPropagation()
+                                      try {
+                                        const def = await window.api.coreObjects.getDefinition(conn.id, db.name, r.type, r.name, r.schema)
+                                        setRoutineRunner({
+                                          connId: conn.id,
+                                          dbName: db.name,
+                                          obj: r,
+                                          params: def.parameters,
+                                          values: def.parameters.map(() => ''),
+                                          returnType: def.returnType
+                                        })
+                                      } catch (err) {
+                                        pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
+                                      }
+                                    }}
+                                  >
+                                    ▶ Run
+                                  </button>
                                 </div>
                               ))}
                             </div>
@@ -512,7 +571,15 @@ export const ObjectExplorer: React.FC = () => {
                                 <div
                                   key={tr.name}
                                   className="px-2 py-0.5 text-[11px] dh-muted hover:bg-slate-500/10 rounded cursor-pointer truncate"
-                                  onClick={() => openSqlTab(conn.id, db.name, tr.definition || `-- ${tr.name}`, tr.name)}
+                                  title="Click to inspect & edit trigger DDL"
+                                  onClick={async () => {
+                                    try {
+                                      const def = await window.api.coreObjects.getDefinition(conn.id, db.name, 'trigger', tr.name, tr.schema)
+                                      openSqlTab(conn.id, db.name, def.ddl, `${tr.name} (trigger)`)
+                                    } catch (err) {
+                                      pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
+                                    }
+                                  }}
                                 >
                                   ⚡ {tr.name}
                                 </div>
@@ -525,7 +592,19 @@ export const ObjectExplorer: React.FC = () => {
                                 Sequences / Events ({sequences.length})
                               </div>
                               {sequences.map((sq) => (
-                                <div key={sq.name} className="px-2 py-0.5 text-[11px] dh-muted truncate">
+                                <div
+                                  key={sq.name}
+                                  className="px-2 py-0.5 text-[11px] dh-muted hover:bg-slate-500/10 rounded cursor-pointer truncate"
+                                  title="Click to inspect & alter sequence / event"
+                                  onClick={async () => {
+                                    try {
+                                      const def = await window.api.coreObjects.getDefinition(conn.id, db.name, sq.type, sq.name, sq.schema)
+                                      openSqlTab(conn.id, db.name, def.ddl, `${sq.name} (${sq.type})`)
+                                    } catch (err) {
+                                      pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
+                                    }
+                                  }}
+                                >
                                   # {sq.name}
                                 </div>
                               ))}
@@ -596,8 +675,8 @@ export const ObjectExplorer: React.FC = () => {
         </div>
       </div>
 
-      {/* O021: Real-time filter for connections, tables & views */}
-      <div className="px-2 py-2 border-b dh-border">
+      {/* O021 + G021/G024/G031: Filter + Hide System DBs + New DB + Users DCL */}
+      <div className="px-2 py-2 border-b dh-border space-y-1.5">
         <div className="relative flex items-center">
           <Search className="w-3.5 h-3.5 dh-subtle absolute left-2 pointer-events-none" />
           <input
@@ -607,7 +686,197 @@ export const ObjectExplorer: React.FC = () => {
             className="w-full h-7 pl-7 pr-2 text-xs dh-input"
           />
         </div>
+        <div className="flex items-center justify-between gap-1 text-[10.5px]">
+          <label className="inline-flex items-center gap-1 dh-subtle cursor-pointer">
+            <input type="checkbox" checked={hideSystemDbs} onChange={(e) => setHideSystemDbs(e.target.checked)} />
+            Hide sys DBs
+          </label>
+          <div className="flex items-center gap-1">
+            {activeConnectionId && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setNewDbModal({ connId: activeConnectionId, name: '', charset: 'utf8mb4' })}
+                  className="px-1.5 py-0.5 rounded border dh-border dh-muted hover:text-current cursor-pointer"
+                  title="Create New Database (G021)"
+                >
+                  +DB
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const users = await window.api.coreObjects.listUsers(activeConnectionId)
+                      setDclModal({ connId: activeConnectionId, users, dclSql: "GRANT SELECT ON *.* TO 'readonly'@'%';" })
+                    } catch (err) {
+                      pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
+                    }
+                  }}
+                  className="px-1.5 py-0.5 rounded border dh-border dh-muted hover:text-current cursor-pointer"
+                  title="Users & Privileges DCL Manager (G031-G040)"
+                >
+                  Users/DCL
+                </button>
+              </>
+            )}
+          </div>
+        </div>
       </div>
+
+      {/* G003: Parameterized Function / Procedure Runner Modal */}
+      {routineRunner && (
+        <div className="fixed inset-0 z-[90] bg-black/60 flex items-center justify-center p-4" onClick={() => setRoutineRunner(null)}>
+          <div className="w-full max-w-md rounded-xl border dh-border-strong dh-surface p-4 shadow-2xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+            <div className="font-semibold text-sm">
+              Run {routineRunner.obj.type}: <span className="font-mono text-blue-400">{routineRunner.obj.name}</span>
+              {routineRunner.returnType && <span className="ml-2 text-[10px] dh-subtle">→ {routineRunner.returnType}</span>}
+            </div>
+            {routineRunner.params.length === 0 ? (
+              <div className="dh-subtle">No input parameters detected.</div>
+            ) : (
+              <div className="space-y-2 max-h-48 overflow-auto">
+                {routineRunner.params.map((p, i) => (
+                  <label key={i} className="block space-y-1">
+                    <span className="dh-muted font-mono">
+                      [{p.mode}] {p.name} ({p.dataType})
+                    </span>
+                    <input
+                      value={routineRunner.values[i] ?? ''}
+                      onChange={(e) => {
+                        const vals = [...routineRunner.values]
+                        vals[i] = e.target.value
+                        setRoutineRunner({ ...routineRunner, values: vals })
+                      }}
+                      placeholder="Leave empty for NULL"
+                      className="w-full h-7 px-2 dh-input font-mono"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+            {routineRunner.resultText && (
+              <pre className="p-2 rounded border dh-border dh-elevated font-mono text-[11px] max-h-40 overflow-auto whitespace-pre-wrap">
+                {routineRunner.resultText}
+              </pre>
+            )}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setRoutineRunner(null)} className="h-7 px-3 dh-btn dh-muted">Close</button>
+              <button
+                onClick={async () => {
+                  try {
+                    const parsedArgs = routineRunner.values.map((v) => (v === '' ? null : Number.isFinite(Number(v)) && v.trim() !== '' ? Number(v) : v))
+                    const res = await window.api.coreObjects.runRoutine(
+                      routineRunner.connId,
+                      routineRunner.dbName,
+                      routineRunner.obj.type === 'procedure' ? 'procedure' : 'function',
+                      routineRunner.obj.name,
+                      parsedArgs,
+                      routineRunner.obj.schema
+                    )
+                    setRoutineRunner({ ...routineRunner, resultText: JSON.stringify(res.rows, null, 2) })
+                  } catch (err) {
+                    setRoutineRunner({ ...routineRunner, resultText: `Error: ${err instanceof Error ? err.message : String(err)}` })
+                  }
+                }}
+                className="h-7 px-3 rounded bg-blue-600 text-white font-medium cursor-pointer"
+              >
+                Execute
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* G021: Create Database Modal */}
+      {newDbModal && (
+        <div className="fixed inset-0 z-[90] bg-black/60 flex items-center justify-center p-4" onClick={() => setNewDbModal(null)}>
+          <div className="w-full max-w-sm rounded-xl border dh-border-strong dh-surface p-4 shadow-2xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+            <div className="font-semibold text-sm">Create New Database</div>
+            <input
+              autoFocus
+              value={newDbModal.name}
+              onChange={(e) => setNewDbModal({ ...newDbModal, name: e.target.value })}
+              placeholder="database_name"
+              className="w-full h-8 px-2.5 dh-input font-mono"
+            />
+            <input
+              value={newDbModal.charset}
+              onChange={(e) => setNewDbModal({ ...newDbModal, charset: e.target.value })}
+              placeholder="utf8mb4"
+              className="w-full h-8 px-2.5 dh-input font-mono"
+            />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setNewDbModal(null)} className="h-7 px-3 dh-btn dh-muted">Cancel</button>
+              <button
+                onClick={async () => {
+                  if (!newDbModal.name.trim()) return
+                  try {
+                    const res = await window.api.coreObjects.manageDatabase(newDbModal.connId, 'create_db', newDbModal.name.trim(), { charset: newDbModal.charset })
+                    pushToast({ level: 'success', text: res.message })
+                    await loadDatabases(newDbModal.connId)
+                    setNewDbModal(null)
+                  } catch (err) {
+                    pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
+                  }
+                }}
+                className="h-7 px-3 rounded bg-blue-600 text-white font-medium cursor-pointer"
+              >
+                Create
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* G031-G040: Users & Privileges DCL Modal */}
+      {dclModal && (
+        <div className="fixed inset-0 z-[90] bg-black/60 flex items-center justify-center p-4" onClick={() => setDclModal(null)}>
+          <div className="w-full max-w-lg rounded-xl border dh-border-strong dh-surface p-4 shadow-2xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+            <div className="font-semibold text-sm">Users & Privileges (DCL Manager)</div>
+            <div className="max-h-40 overflow-auto border dh-border rounded divide-y divide-slate-800">
+              {dclModal.users.length === 0 ? (
+                <div className="p-2 dh-subtle">No user records returned (check admin privileges).</div>
+              ) : (
+                dclModal.users.map((u, i) => (
+                  <div key={i} className="px-2.5 py-1.5 flex items-center justify-between font-mono text-[11px]">
+                    <span>
+                      {u.name}
+                      {u.host ? `@${u.host}` : ''}
+                    </span>
+                    <span className="dh-subtle">
+                      {u.isSuperuser ? 'SUPERUSER ' : ''}
+                      {u.locked ? 'LOCKED ' : ''}
+                      {u.plugin ?? ''}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+            <textarea
+              rows={3}
+              value={dclModal.dclSql}
+              onChange={(e) => setDclModal({ ...dclModal, dclSql: e.target.value })}
+              className="w-full p-2 dh-input font-mono text-[11px]"
+            />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setDclModal(null)} className="h-7 px-3 dh-btn dh-muted">Close</button>
+              <button
+                onClick={async () => {
+                  try {
+                    const res = await window.api.coreObjects.executeDcl(dclModal.connId, dclModal.dclSql)
+                    pushToast({ level: 'success', text: res.message })
+                  } catch (err) {
+                    pushToast({ level: 'error', text: err instanceof Error ? err.message : String(err) })
+                  }
+                }}
+                className="h-7 px-3 rounded bg-blue-600 text-white font-medium cursor-pointer"
+              >
+                Execute DCL
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {addingGroup && (
         <form

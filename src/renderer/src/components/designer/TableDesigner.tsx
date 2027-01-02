@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { Plus, Trash2, Eye, Check, Loader2 } from 'lucide-react'
-import type { ColumnMeta, IndexMeta, TabRecord } from '@shared/types'
+import { Plus, Trash2, Eye, Check, Loader2, ArrowUp, ArrowDown } from 'lucide-react'
+import type { ColumnMeta, ForeignKeyMeta, IndexMeta, TabRecord } from '@shared/types'
 import { useWorkbenchStore } from '../../stores/workbench'
 
 interface Props {
@@ -37,6 +37,14 @@ export const TableDesigner: React.FC<Props> = ({ tab }) => {
       : []
   )
   const [indexes, setIndexes] = useState<IndexMeta[]>([])
+  const [foreignKeys, setForeignKeys] = useState<ForeignKeyMeta[]>([])
+  const [checkConstraints, setCheckConstraints] = useState<{ name: string; expression: string }[]>([])
+  const [tableComment, setTableComment] = useState('')
+  const [engine, setEngine] = useState('InnoDB')
+  const [charset, setCharset] = useState('utf8mb4')
+  const [collation, setCollation] = useState('')
+  const [autoIncrementStart, setAutoIncrementStart] = useState<number | undefined>(undefined)
+  const [partitionClause, setPartitionClause] = useState('')
   const [droppedColumns, setDroppedColumns] = useState<string[]>([])
   const [previewSql, setPreviewSql] = useState<string[] | null>(null)
   const [loading, setLoading] = useState(!isNew)
@@ -54,6 +62,8 @@ export const TableDesigner: React.FC<Props> = ({ tab }) => {
       .then((schema) => {
         setColumns(schema.columns)
         setIndexes(schema.indexes)
+        setForeignKeys(schema.foreignKeys ?? [])
+        setTableComment(schema.comment ?? '')
       })
       .catch((err) => {
         addMessage({ level: 'error', text: err instanceof Error ? err.message : String(err) })
@@ -66,16 +76,38 @@ export const TableDesigner: React.FC<Props> = ({ tab }) => {
     setColumns((prev) => prev.map((c, i) => (i === idx ? { ...c, ...patch } : c)))
   }
 
+  const buildChangePayload = () => ({
+    target: { database: tab.databaseName, schema: tab.schemaName, table: tableName },
+    isNewTable: isNew,
+    columns,
+    indexes,
+    foreignKeys,
+    checkConstraints,
+    tableComment: tableComment || undefined,
+    engine: engine || undefined,
+    charset: charset || undefined,
+    collation: collation || undefined,
+    autoIncrementStart,
+    partitionClause: partitionClause || undefined,
+    droppedColumns
+  })
+
+  const moveCol = (idx: number, dir: -1 | 1): void => {
+    const next = idx + dir
+    if (next < 0 || next >= columns.length) return
+    setColumns((prev) => {
+      const copy = [...prev]
+      const tmp = copy[idx]
+      copy[idx] = copy[next]
+      copy[next] = tmp
+      return copy
+    })
+  }
+
   const handlePreview = async (): Promise<void> => {
     if (!tab.connectionId) return
     try {
-      const sqls = await window.api.query.previewTableDdl(tab.connectionId, {
-        target: { database: tab.databaseName, schema: tab.schemaName, table: tableName },
-        isNewTable: isNew,
-        columns,
-        indexes,
-        droppedColumns
-      })
+      const sqls = await window.api.query.previewTableDdl(tab.connectionId, buildChangePayload())
       setPreviewSql(sqls)
     } catch (err) {
       addMessage({ level: 'error', text: err instanceof Error ? err.message : String(err) })
@@ -86,13 +118,7 @@ export const TableDesigner: React.FC<Props> = ({ tab }) => {
     if (!tab.connectionId) return
     setApplying(true)
     try {
-      const res = await window.api.query.applyTableDdl(tab.connectionId, {
-        target: { database: tab.databaseName, schema: tab.schemaName, table: tableName },
-        isNewTable: isNew,
-        columns,
-        indexes,
-        droppedColumns
-      })
+      const res = await window.api.query.applyTableDdl(tab.connectionId, buildChangePayload())
       addMessage({
         level: 'success',
         text: `Applied ${res.statements.length} DDL statement(s) on "${tableName}".`,
@@ -169,7 +195,8 @@ export const TableDesigner: React.FC<Props> = ({ tab }) => {
               <th className="p-2 w-20 text-center">Nullable</th>
               <th className="p-2 w-20 text-center">Auto Inc</th>
               <th className="p-2">Default</th>
-              <th className="p-2 w-12"></th>
+              <th className="p-2">Comment</th>
+              <th className="p-2 w-20 text-center">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -220,7 +247,29 @@ export const TableDesigner: React.FC<Props> = ({ tab }) => {
                     className="w-full h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
                   />
                 </td>
-                <td className="p-1.5 text-center">
+                <td className="p-1.5">
+                  <input
+                    value={col.comment ?? ''}
+                    onChange={(e) => updateCol(idx, { comment: e.target.value || undefined })}
+                    placeholder="Column comment"
+                    className="w-full h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </td>
+                <td className="p-1.5 text-center whitespace-nowrap">
+                  <button
+                    onClick={() => moveCol(idx, -1)}
+                    className="p-1 rounded hover:bg-slate-500/15 cursor-pointer"
+                    title="Move column up"
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                  </button>
+                  <button
+                    onClick={() => moveCol(idx, 1)}
+                    className="p-1 rounded hover:bg-slate-500/15 cursor-pointer"
+                    title="Move column down"
+                  >
+                    <ArrowDown className="w-3 h-3" />
+                  </button>
                   <button
                     onClick={() => {
                       if (!isNew) setDroppedColumns((d) => [...d, col.name])
@@ -236,6 +285,86 @@ export const TableDesigner: React.FC<Props> = ({ tab }) => {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* G011: Foreign Keys section */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold text-slate-700 dark:text-slate-300">Foreign Keys ({foreignKeys.length})</h3>
+          <button
+            onClick={() =>
+              setForeignKeys((prev) => [
+                ...prev,
+                {
+                  name: `fk_${tableName}_${prev.length + 1}`,
+                  column: columns[0]?.name ?? 'id',
+                  referencedTable: '',
+                  referencedColumn: 'id',
+                  onDelete: 'RESTRICT',
+                  onUpdate: 'CASCADE'
+                }
+              ])
+            }
+            className="h-6 px-2 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3 h-3" /> Add Foreign Key
+          </button>
+        </div>
+        <div className="space-y-1.5">
+          {foreignKeys.map((fk, i) => (
+            <div key={i} className="grid grid-cols-6 gap-1.5 p-2 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60">
+              <input value={fk.name} onChange={(e) => setForeignKeys((p) => p.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} placeholder="FK name" className="h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono" />
+              <input value={fk.column} onChange={(e) => setForeignKeys((p) => p.map((x, j) => (j === i ? { ...x, column: e.target.value } : x)))} placeholder="Column" className="h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono" />
+              <input value={fk.referencedTable} onChange={(e) => setForeignKeys((p) => p.map((x, j) => (j === i ? { ...x, referencedTable: e.target.value } : x)))} placeholder="Ref Table" className="h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono" />
+              <input value={fk.referencedColumn} onChange={(e) => setForeignKeys((p) => p.map((x, j) => (j === i ? { ...x, referencedColumn: e.target.value } : x)))} placeholder="Ref Column" className="h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono" />
+              <select value={fk.onDelete ?? 'RESTRICT'} onChange={(e) => setForeignKeys((p) => p.map((x, j) => (j === i ? { ...x, onDelete: e.target.value } : x)))} className="h-7 px-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950">
+                <option value="RESTRICT">DEL: RESTRICT</option>
+                <option value="CASCADE">DEL: CASCADE</option>
+                <option value="SET NULL">DEL: SET NULL</option>
+                <option value="NO ACTION">DEL: NO ACTION</option>
+              </select>
+              <button onClick={() => setForeignKeys((p) => p.filter((_, j) => j !== i))} className="h-7 px-2 rounded hover:bg-rose-500/15 text-rose-500 cursor-pointer">Remove</button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* G012 / G014 / G015 / G019: CHECK Constraints & Table Options */}
+      <div className="grid grid-cols-2 gap-3 p-3 rounded border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+        <label className="space-y-1 block">
+          <span className="font-medium text-slate-600 dark:text-slate-400">Table Comment</span>
+          <input value={tableComment} onChange={(e) => setTableComment(e.target.value)} placeholder="Business table description..." className="w-full h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950" />
+        </label>
+        <div className="grid grid-cols-3 gap-2">
+          <label className="space-y-1 block">
+            <span className="font-medium text-slate-600 dark:text-slate-400">Engine</span>
+            <input value={engine} onChange={(e) => setEngine(e.target.value)} className="w-full h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono" />
+          </label>
+          <label className="space-y-1 block">
+            <span className="font-medium text-slate-600 dark:text-slate-400">Charset</span>
+            <input value={charset} onChange={(e) => setCharset(e.target.value)} className="w-full h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono" />
+          </label>
+          <label className="space-y-1 block">
+            <span className="font-medium text-slate-600 dark:text-slate-400">AutoInc Start</span>
+            <input type="number" value={autoIncrementStart ?? ''} onChange={(e) => setAutoIncrementStart(e.target.value ? Number(e.target.value) : undefined)} className="w-full h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono" />
+          </label>
+        </div>
+        <label className="space-y-1 block">
+          <span className="font-medium text-slate-600 dark:text-slate-400">Collation / Partition Clause</span>
+          <input value={partitionClause} onChange={(e) => setPartitionClause(e.target.value)} placeholder="e.g. PARTITION BY RANGE (YEAR(created_at)) (...)" className="w-full h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono" />
+        </label>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-slate-600 dark:text-slate-400">CHECK Constraints ({checkConstraints.length})</span>
+            <button onClick={() => setCheckConstraints((p) => [...p, { name: `chk_${tableName}_${p.length + 1}`, expression: '' }])} className="text-blue-500 hover:underline cursor-pointer">+ Add CHECK</button>
+          </div>
+          {checkConstraints.map((c, i) => (
+            <div key={i} className="flex gap-1">
+              <input value={c.expression} onChange={(e) => setCheckConstraints((p) => p.map((x, j) => (j === i ? { ...x, expression: e.target.value } : x)))} placeholder="e.g. amount >= 0" className="flex-1 h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono" />
+              <button onClick={() => setCheckConstraints((p) => p.filter((_, j) => j !== i))} className="px-1.5 text-rose-500 cursor-pointer">×</button>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Indexes section */}

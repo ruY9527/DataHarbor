@@ -10,9 +10,9 @@ import {
 } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search'
-import { autocompletion, completionKeymap, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
 import { sql as sqlLang, MySQL, PostgreSQL, SQLite, MSSQL, PLSQL, StandardSQL } from '@codemirror/lang-sql'
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { bracketMatching, codeFolding, defaultHighlightStyle, foldGutter, foldKeymap, syntaxHighlighting } from '@codemirror/language'
 import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark'
 import { format as formatSql } from 'sql-formatter'
 import { getEngineSpec } from '@shared/db-registry'
@@ -334,6 +334,10 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
       doc: tab.sqlContent,
       extensions: [
         lineNumbers(),
+        foldGutter(),
+        codeFolding(),
+        bracketMatching(),
+        closeBrackets(),
         highlightActiveLineGutter(),
         highlightActiveLine(),
         history(),
@@ -379,6 +383,8 @@ export const SqlEditorPane: React.FC<Props> = ({ tab, readOnly = false }) => {
             }
           },
           indentWithTab,
+          ...closeBracketsKeymap,
+          ...foldKeymap,
           ...completionKeymap,
           ...searchKeymap,
           ...defaultKeymap,

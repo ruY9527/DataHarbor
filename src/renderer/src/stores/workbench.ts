@@ -1132,13 +1132,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         limit: get().settings.defaultLimit,
         params: paramNames.length > 0 ? params : undefined
       })
-      const result = multi.results[multi.results.length - 1]
+      const flattenedResults = multi.results.flatMap((r) =>
+        r.extraResults && r.extraResults.length > 0 ? [r, ...r.extraResults] : [r]
+      )
+      const result = flattenedResults[flattenedResults.length - 1]
       get().updateTabRuntime(tabId, {
         loading: false,
         activeQueryId: null,
         result,
-        multiResults: multi.results,
-        activeResultIndex: multi.results.length - 1,
+        multiResults: flattenedResults,
+        activeResultIndex: flattenedResults.length - 1,
         error: null
       })
       get().addMessage({

@@ -489,6 +489,18 @@ const api: DataHarborApi = {
     workflowRun: (nodes, edges) => ipcRenderer.invoke(IPC_CHANNELS.V6_WORKFLOW_RUN, nodes, edges),
     ecosystemBuild: (kind, options) => ipcRenderer.invoke(IPC_CHANNELS.V6_ECOSYSTEM_BUILD, kind, options)
   },
+  coreObjects: {
+    getDefinition: (connectionId, database, objType, objName, schema) =>
+      ipcRenderer.invoke(IPC_CHANNELS.OBJ_GET_DEFINITION, connectionId, database, objType, objName, schema),
+    runRoutine: (connectionId, database, objType, objName, args, schema) =>
+      ipcRenderer.invoke(IPC_CHANNELS.OBJ_RUN_ROUTINE, connectionId, database, objType, objName, args, schema),
+    manageObject: (connectionId, database, action, objType, objName, options) =>
+      ipcRenderer.invoke(IPC_CHANNELS.OBJ_MANAGE_ACTION, connectionId, database, action, objType, objName, options),
+    manageDatabase: (connectionId, action, name, options) =>
+      ipcRenderer.invoke(IPC_CHANNELS.DB_MANAGE_ACTION, connectionId, action, name, options),
+    listUsers: (connectionId) => ipcRenderer.invoke(IPC_CHANNELS.DCL_LIST_USERS, connectionId),
+    executeDcl: (connectionId, sql) => ipcRenderer.invoke(IPC_CHANNELS.DCL_EXECUTE, connectionId, sql)
+  },
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: ConnectionStatusInfo): void => {
       callback(status)

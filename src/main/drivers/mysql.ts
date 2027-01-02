@@ -231,6 +231,10 @@ export class MySqlDriver implements DbDriver {
   private async getConnectionWithDb(database?: string): Promise<PoolConnection> {
     const pool = this.ensurePool()
     const conn = await pool.getConnection()
+    if (this.config?.readOnly) {
+      // G097: Enforce DB-level read-only session guard
+      await conn.query('SET SESSION TRANSACTION READ ONLY').catch(() => undefined)
+    }
     const targetDb = database || this.config?.defaultDb
     if (targetDb) {
       // Use standard `USE` instead of `COM_CHANGE_USER` (changeUser breaks TiDB/OceanBase/StarRocks/Doris/ProxySQL)
@@ -261,10 +265,11 @@ export class MySqlDriver implements DbDriver {
         }
       }
 
-      let lastResult: QueryResult | null = null
+      const allResults: QueryResult[] = []
       let totalAffected = 0
 
       for (const stmtSql of statements) {
+        const stmtStart = Date.now()
         const limited = applySafeLimit(stmtSql, req.limit, req.allowUnsafe)
         const execSql = limited.sql
         const limitApplied = limited.limitApplied
@@ -282,38 +287,38 @@ export class MySqlDriver implements DbDriver {
             }
             return mapped
           })
-          lastResult = {
+          allResults.push({
             queryId: req.queryId,
             columns,
             rows,
             rowCount: rows.length,
-            durationMs: Date.now() - start,
+            durationMs: Date.now() - stmtStart,
             truncated,
             limitApplied,
             executedSql: stmtSql,
             message: truncated
               ? `Returned ${rows.length} rows (limited to ${limitApplied}).`
               : `Returned ${rows.length} rows.`
-          }
+          })
         } else {
           const header = result as { affectedRows?: number }
           const affected = header?.affectedRows ?? 0
           totalAffected += affected
-          lastResult = {
+          allResults.push({
             queryId: req.queryId,
             columns: [],
             rows: [],
             rowCount: 0,
-            affectedRows: totalAffected,
-            durationMs: Date.now() - start,
+            affectedRows: affected,
+            durationMs: Date.now() - stmtStart,
             executedSql: stmtSql,
             message: `OK, ${affected} row(s) affected.`
-          }
+          })
         }
       }
 
-      return (
-        lastResult ?? {
+      if (allResults.length === 0) {
+        return {
           queryId: req.queryId,
           columns: [],
           rows: [],
@@ -321,7 +326,11 @@ export class MySqlDriver implements DbDriver {
           durationMs: Date.now() - start,
           executedSql: req.sql
         }
-      )
+      }
+      const primary = allResults[0]
+      return allResults.length > 1
+        ? { ...primary, durationMs: Date.now() - start, extraResults: allResults.slice(1) }
+        : primary
     } finally {
       this.activeThreads.delete(req.queryId)
       conn.release()
@@ -467,10 +476,14 @@ export class MySqlDriver implements DbDriver {
 
     const formatCol = (col: ColumnMeta): string => {
       const parts = [quoteIdent(col.name, 'mysql'), col.dataType || 'VARCHAR(255)']
-      parts.push(col.nullable ? 'NULL' : 'NOT NULL')
-      if (col.isAutoIncrement) parts.push('AUTO_INCREMENT')
-      if (col.defaultValue !== null && col.defaultValue !== '') {
-        parts.push(`DEFAULT ${col.defaultValue}`)
+      if (col.generatedExpression) {
+        parts.push(`GENERATED ALWAYS AS (${col.generatedExpression}) STORED`)
+      } else {
+        parts.push(col.nullable ? 'NULL' : 'NOT NULL')
+        if (col.isAutoIncrement) parts.push('AUTO_INCREMENT')
+        if (col.defaultValue !== null && col.defaultValue !== '') {
+          parts.push(`DEFAULT ${col.defaultValue}`)
+        }
       }
       if (col.comment) {
         parts.push(`COMMENT '${col.comment.replace(/'/g, "''")}'`)
@@ -488,20 +501,41 @@ export class MySqlDriver implements DbDriver {
         const cols = idx.columns.map((c) => quoteIdent(c, 'mysql')).join(', ')
         defs.push(`${prefix} ${quoteIdent(idx.name, 'mysql')} (${cols})`)
       }
-      stmts.push(`CREATE TABLE ${tbl} (\n  ${defs.join(',\n  ')}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`)
+      for (const fk of change.foreignKeys ?? []) {
+        const onDel = fk.onDelete ? ` ON DELETE ${fk.onDelete}` : ''
+        const onUpd = fk.onUpdate ? ` ON UPDATE ${fk.onUpdate}` : ''
+        defs.push(
+          `CONSTRAINT ${quoteIdent(fk.name || `fk_${fk.column}`, 'mysql')} FOREIGN KEY (${quoteIdent(fk.column, 'mysql')}) REFERENCES ${quoteIdent(fk.referencedTable, 'mysql')} (${quoteIdent(fk.referencedColumn, 'mysql')})${onDel}${onUpd}`
+        )
+      }
+      for (const chk of change.checkConstraints ?? []) {
+        if (chk.expression.trim()) {
+          defs.push(`CONSTRAINT ${quoteIdent(chk.name || 'chk_constraint', 'mysql')} CHECK (${chk.expression})`)
+        }
+      }
+      const engine = change.engine || 'InnoDB'
+      const charset = change.charset || 'utf8mb4'
+      const collate = change.collation ? ` COLLATE=${change.collation}` : ''
+      const autoInc = change.autoIncrementStart ? ` AUTO_INCREMENT=${change.autoIncrementStart}` : ''
+      const comment = change.tableComment ? ` COMMENT='${change.tableComment.replace(/'/g, "''")}'` : ''
+      const partition = change.partitionClause ? `\n${change.partitionClause}` : ''
+      stmts.push(`CREATE TABLE ${tbl} (\n  ${defs.join(',\n  ')}\n) ENGINE=${engine} DEFAULT CHARSET=${charset}${collate}${autoInc}${comment}${partition};`)
       return stmts
     }
 
     const existingMap = new Map(currentSchema.columns.map((c) => [c.name, c]))
-    for (const col of change.columns) {
+    for (let i = 0; i < change.columns.length; i++) {
+      const col = change.columns[i]
       const prev = existingMap.get(col.name)
+      const posClause = i === 0 ? ' FIRST' : ` AFTER ${quoteIdent(change.columns[i - 1].name, 'mysql')}`
       if (!prev) {
-        stmts.push(`ALTER TABLE ${tbl} ADD COLUMN ${formatCol(col)};`)
+        stmts.push(`ALTER TABLE ${tbl} ADD COLUMN ${formatCol(col)}${posClause};`)
       } else if (
         prev.dataType !== col.dataType ||
         prev.nullable !== col.nullable ||
         prev.defaultValue !== col.defaultValue ||
-        prev.isAutoIncrement !== col.isAutoIncrement
+        prev.isAutoIncrement !== col.isAutoIncrement ||
+        (prev.comment ?? '') !== (col.comment ?? '')
       ) {
         stmts.push(`ALTER TABLE ${tbl} MODIFY COLUMN ${formatCol(col)};`)
       }
@@ -519,6 +553,24 @@ export class MySqlDriver implements DbDriver {
         const cols = idx.columns.map((c) => quoteIdent(c, 'mysql')).join(', ')
         stmts.push(`ALTER TABLE ${tbl} ADD ${prefix} ${quoteIdent(idx.name, 'mysql')} (${cols});`)
       }
+    }
+    for (const fk of change.foreignKeys ?? []) {
+      const exists = currentSchema.foreignKeys.some((f) => f.name === fk.name)
+      if (!exists) {
+        const onDel = fk.onDelete ? ` ON DELETE ${fk.onDelete}` : ''
+        const onUpd = fk.onUpdate ? ` ON UPDATE ${fk.onUpdate}` : ''
+        stmts.push(
+          `ALTER TABLE ${tbl} ADD CONSTRAINT ${quoteIdent(fk.name || `fk_${fk.column}`, 'mysql')} FOREIGN KEY (${quoteIdent(fk.column, 'mysql')}) REFERENCES ${quoteIdent(fk.referencedTable, 'mysql')} (${quoteIdent(fk.referencedColumn, 'mysql')})${onDel}${onUpd};`
+        )
+      }
+    }
+    for (const chk of change.checkConstraints ?? []) {
+      if (chk.expression.trim()) {
+        stmts.push(`ALTER TABLE ${tbl} ADD CONSTRAINT ${quoteIdent(chk.name || 'chk_constraint', 'mysql')} CHECK (${chk.expression});`)
+      }
+    }
+    if (change.tableComment !== undefined && change.tableComment !== (currentSchema.comment ?? '')) {
+      stmts.push(`ALTER TABLE ${tbl} COMMENT = '${change.tableComment.replace(/'/g, "''")}';`)
     }
     return stmts
   }

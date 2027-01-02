@@ -350,6 +350,10 @@ export class PostgresDriver implements DbDriver {
       const pid = Number(pidRes.rows[0]?.pid ?? 0)
       if (pid) this.activePids.set(req.queryId, pid)
 
+      if (this.config?.readOnly) {
+        // G097: Enforce DB-level read-only session guard
+        await client.query('SET default_transaction_read_only = on').catch(() => undefined)
+      }
       if (req.schema) {
         await client.query(`SET search_path TO ${quoteIdent(req.schema, 'postgres')}, public`)
       }
@@ -367,10 +371,10 @@ export class PostgresDriver implements DbDriver {
         }
       }
 
-      let lastResult: QueryResult | null = null
-      let totalAffected = 0
+      const allResults: QueryResult[] = []
 
       for (const stmtSql of statements) {
+        const stmtStart = Date.now()
         const limited = applySafeLimit(stmtSql, req.limit, req.allowUnsafe)
         const execSql = limited.sql
         const limitApplied = limited.limitApplied
@@ -387,37 +391,36 @@ export class PostgresDriver implements DbDriver {
             }
             return mapped
           })
-          lastResult = {
+          allResults.push({
             queryId: req.queryId,
             columns,
             rows,
             rowCount: rows.length,
-            durationMs: Date.now() - start,
+            durationMs: Date.now() - stmtStart,
             truncated,
             limitApplied,
             executedSql: stmtSql,
             message: truncated
               ? `Returned ${rows.length} rows (limited to ${limitApplied}).`
               : `Returned ${rows.length} rows.`
-          }
+          })
         } else {
           const affected = res.rowCount ?? 0
-          totalAffected += affected
-          lastResult = {
+          allResults.push({
             queryId: req.queryId,
             columns: [],
             rows: [],
             rowCount: 0,
-            affectedRows: totalAffected,
-            durationMs: Date.now() - start,
+            affectedRows: affected,
+            durationMs: Date.now() - stmtStart,
             executedSql: stmtSql,
             message: `OK, ${affected} row(s) affected.`
-          }
+          })
         }
       }
 
-      return (
-        lastResult ?? {
+      if (allResults.length === 0) {
+        return {
           queryId: req.queryId,
           columns: [],
           rows: [],
@@ -425,7 +428,11 @@ export class PostgresDriver implements DbDriver {
           durationMs: Date.now() - start,
           executedSql: req.sql
         }
-      )
+      }
+      const primary = allResults[0]
+      return allResults.length > 1
+        ? { ...primary, durationMs: Date.now() - start, extraResults: allResults.slice(1) }
+        : primary
     } finally {
       this.activePids.delete(req.queryId)
       client.release()
@@ -573,12 +580,33 @@ export class PostgresDriver implements DbDriver {
       const defs = change.columns.map(formatCol)
       const pks = change.columns.filter((c) => c.isPrimaryKey).map((c) => quoteIdent(c.name, 'postgres'))
       if (pks.length > 0) defs.push(`PRIMARY KEY (${pks.join(', ')})`)
-      stmts.push(`CREATE TABLE ${tbl} (\n  ${defs.join(',\n  ')}\n);`)
+      for (const fk of change.foreignKeys ?? []) {
+        const onDel = fk.onDelete ? ` ON DELETE ${fk.onDelete}` : ''
+        const onUpd = fk.onUpdate ? ` ON UPDATE ${fk.onUpdate}` : ''
+        defs.push(
+          `CONSTRAINT ${quoteIdent(fk.name || `fk_${fk.column}`, 'postgres')} FOREIGN KEY (${quoteIdent(fk.column, 'postgres')}) REFERENCES ${quoteIdent(fk.referencedTable, 'postgres')} (${quoteIdent(fk.referencedColumn, 'postgres')})${onDel}${onUpd}`
+        )
+      }
+      for (const chk of change.checkConstraints ?? []) {
+        if (chk.expression.trim()) {
+          defs.push(`CONSTRAINT ${quoteIdent(chk.name || 'chk_constraint', 'postgres')} CHECK (${chk.expression})`)
+        }
+      }
+      const partition = change.partitionClause ? ` ${change.partitionClause}` : ''
+      stmts.push(`CREATE TABLE ${tbl} (\n  ${defs.join(',\n  ')}\n)${partition};`)
       for (const idx of change.indexes) {
         if (idx.isPrimary) continue
         const uniq = idx.isUnique ? 'UNIQUE ' : ''
         const cols = idx.columns.map((c) => quoteIdent(c, 'postgres')).join(', ')
         stmts.push(`CREATE ${uniq}INDEX ${quoteIdent(idx.name, 'postgres')} ON ${tbl} (${cols});`)
+      }
+      if (change.tableComment) {
+        stmts.push(`COMMENT ON TABLE ${tbl} IS '${change.tableComment.replace(/'/g, "''")}';`)
+      }
+      for (const col of change.columns) {
+        if (col.comment) {
+          stmts.push(`COMMENT ON COLUMN ${tbl}.${quoteIdent(col.name, 'postgres')} IS '${col.comment.replace(/'/g, "''")}';`)
+        }
       }
       return stmts
     }

@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { getEngineSpec } from '@shared/db-registry'
 import type {
   CodeGenLanguage,
   ColumnProfile,
+  DbObjectType,
   DbType,
   GlobalSearchItem,
   ObjectDependency,
@@ -93,7 +95,8 @@ export class MetadataToolsService {
     const qid = () => `ext-${randomUUID().slice(0, 8)}`
 
     try {
-      if (dialect === 'mysql' || dialect === 'mariadb' || dialect === 'tidb') {
+      const family = getEngineSpec(dialect).protocolFamily
+      if (family === 'mysql') {
         const dbLit = formatSqlLiteral(database)
         const routines = await driver.executeQuery({
           queryId: qid(),
@@ -649,6 +652,293 @@ export class MetadataToolsService {
         // skip unsupported column type
       }
     }
-    return profiles
+      return profiles
+  }
+
+  /** G001-G009: Fetch full DDL source + parameter signatures for Function / Procedure / Trigger / Event / View / Materialized View / Sequence */
+  async getObjectDefinition(
+    connectionId: string,
+    database: string,
+    objType: DbObjectType,
+    objName: string,
+    schema?: string
+  ): Promise<{
+    ddl: string
+    parameters: { name: string; dataType: string; mode: 'IN' | 'OUT' | 'INOUT' }[]
+    returnType?: string
+    metadata?: Record<string, string>
+  }> {
+    const driver = await this.connections.ensureConnected(connectionId)
+    const family = getEngineSpec(driver.type).protocolFamily
+    const qid = (): string => `def-${randomUUID().slice(0, 8)}`
+    const parameters: { name: string; dataType: string; mode: 'IN' | 'OUT' | 'INOUT' }[] = []
+    let returnType: string | undefined
+    const metadata: Record<string, string> = {}
+
+    if (family === 'mysql') {
+      const qObj = `${quoteIdent(database, 'mysql')}.${quoteIdent(objName, 'mysql')}`
+      const kw =
+        objType === 'function'
+          ? 'FUNCTION'
+          : objType === 'procedure'
+            ? 'PROCEDURE'
+            : objType === 'trigger'
+              ? 'TRIGGER'
+              : objType === 'event'
+                ? 'EVENT'
+                : 'VIEW'
+      const res = await driver.executeQuery({ queryId: qid(), database, sql: `SHOW CREATE ${kw} ${qObj}` })
+      const row = res.rows[0] ?? {}
+      const ddlVal =
+        row[`Create ${kw[0]}${kw.slice(1).toLowerCase()}`] ??
+        row['SQL Original Statement'] ??
+        Object.values(row).find((v) => typeof v === 'string' && /CREATE\s/i.test(v)) ??
+        `-- Definition not available for ${objType} ${objName}`
+
+      if (objType === 'function' || objType === 'procedure') {
+        try {
+          const pRes = await driver.executeQuery({
+            queryId: qid(),
+            database,
+            sql: `SELECT PARAMETER_NAME, DTD_IDENTIFIER, PARAMETER_MODE, ORDINAL_POSITION FROM information_schema.PARAMETERS WHERE SPECIFIC_SCHEMA = ${formatSqlLiteral(database)} AND SPECIFIC_NAME = ${formatSqlLiteral(objName)} ORDER BY ORDINAL_POSITION`
+          })
+          for (const p of pRes.rows) {
+            if (Number(p.ORDINAL_POSITION) === 0 || !p.PARAMETER_NAME) {
+              returnType = String(p.DTD_IDENTIFIER ?? '')
+            } else {
+              const modeRaw = String(p.PARAMETER_MODE ?? 'IN').toUpperCase()
+              parameters.push({
+                name: String(p.PARAMETER_NAME),
+                dataType: String(p.DTD_IDENTIFIER ?? 'TEXT'),
+                mode: modeRaw === 'OUT' || modeRaw === 'INOUT' ? modeRaw : 'IN'
+              })
+            }
+          }
+        } catch {
+          // ignore on engines without information_schema.PARAMETERS
+        }
+      }
+      return { ddl: String(ddlVal), parameters, returnType, metadata }
+    }
+
+    if (family === 'postgres') {
+      const sch = schema || 'public'
+      if (objType === 'function' || objType === 'procedure') {
+        const res = await driver.executeQuery({
+          queryId: qid(),
+          database,
+          schema: sch,
+          sql: `SELECT pg_get_functiondef(p.oid) AS def, pg_get_function_arguments(p.oid) AS args, pg_get_function_result(p.oid) AS ret FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = ${formatSqlLiteral(sch)} AND p.proname = ${formatSqlLiteral(objName)} LIMIT 1`
+        })
+        const row = res.rows[0] ?? {}
+        const argsStr = String(row.args ?? '').trim()
+        if (argsStr) {
+          for (const part of argsStr.split(',')) {
+            const tokens = part.trim().split(/\s+/)
+            if (tokens.length === 0 || !tokens[0]) continue
+            let mode: 'IN' | 'OUT' | 'INOUT' = 'IN'
+            let idx = 0
+            if (['IN', 'OUT', 'INOUT'].includes(tokens[0].toUpperCase())) {
+              mode = tokens[0].toUpperCase() as 'IN' | 'OUT' | 'INOUT'
+              idx = 1
+            }
+            const pName = tokens.length - idx >= 2 ? tokens[idx] : `arg_${parameters.length + 1}`
+            const pType = tokens.length - idx >= 2 ? tokens.slice(idx + 1).join(' ') : tokens.slice(idx).join(' ')
+            parameters.push({ name: pName, dataType: pType || 'text', mode })
+          }
+        }
+        returnType = row.ret ? String(row.ret) : undefined
+        return { ddl: String(row.def ?? `-- Function ${objName} not found`), parameters, returnType, metadata }
+      }
+      if (objType === 'trigger') {
+        const res = await driver.executeQuery({
+          queryId: qid(),
+          database,
+          schema: sch,
+          sql: `SELECT pg_get_triggerdef(t.oid) AS def FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ${formatSqlLiteral(sch)} AND t.tgname = ${formatSqlLiteral(objName)} LIMIT 1`
+        })
+        return { ddl: String(res.rows[0]?.def ?? `-- Trigger ${objName} not found`), parameters, metadata }
+      }
+      if (objType === 'sequence') {
+        const res = await driver.executeQuery({
+          queryId: qid(),
+          database,
+          schema: sch,
+          sql: `SELECT start_value, min_value, max_value, increment_by, last_value, cycle FROM pg_sequences WHERE schemaname = ${formatSqlLiteral(sch)} AND sequencename = ${formatSqlLiteral(objName)} LIMIT 1`
+        })
+        const r = res.rows[0] ?? {}
+        metadata.lastValue = String(r.last_value ?? r.start_value ?? '1')
+        metadata.increment = String(r.increment_by ?? '1')
+        return {
+          ddl: `-- Sequence ${sch}.${objName}\n-- Last Value: ${metadata.lastValue}, Increment: ${metadata.increment}\nALTER SEQUENCE ${quoteIdent(sch, 'postgres')}.${quoteIdent(objName, 'postgres')} RESTART WITH ${Number(metadata.lastValue) + 1};`,
+          parameters,
+          metadata
+        }
+      }
+      // view / materialized_view
+      const res = await driver.executeQuery({
+        queryId: qid(),
+        database,
+        schema: sch,
+        sql: `SELECT pg_get_viewdef(${formatSqlLiteral(`${sch}.${objName}`)}::regclass, true) AS def`
+      })
+      const prefix = objType === 'materialized_view' ? 'CREATE MATERIALIZED VIEW' : 'CREATE OR REPLACE VIEW'
+      return {
+        ddl: `${prefix} ${quoteIdent(sch, 'postgres')}.${quoteIdent(objName, 'postgres')} AS\n${String(res.rows[0]?.def ?? '')}`,
+        parameters,
+        metadata
+      }
+    }
+
+    // SQLite / DuckDB fallback
+    const res = await driver.executeQuery({
+      queryId: qid(),
+      database,
+      sql: `SELECT sql FROM sqlite_master WHERE name = ${formatSqlLiteral(objName)} LIMIT 1`
+    })
+    return { ddl: String(res.rows[0]?.sql ?? `-- Definition not available for ${objName}`), parameters, metadata }
+  }
+
+  /** G003: Execute custom Function or Stored Procedure with parameter values */
+  async executeRoutine(
+    connectionId: string,
+    database: string,
+    objType: 'function' | 'procedure',
+    objName: string,
+    args: SqlValue[],
+    schema?: string
+  ): Promise<QueryResult> {
+    const driver = await this.connections.ensureConnected(connectionId)
+    const family = getEngineSpec(driver.type).protocolFamily
+    const argList = args.map(formatSqlLiteral).join(', ')
+    const target =
+      family === 'postgres'
+        ? `${quoteIdent(schema || 'public', 'postgres')}.${quoteIdent(objName, 'postgres')}`
+        : `${quoteIdent(database, driver.type)}.${quoteIdent(objName, driver.type)}`
+    const sql = objType === 'procedure' ? `CALL ${target}(${argList});` : `SELECT ${target}(${argList}) AS result;`
+    return driver.executeQuery({
+      queryId: `call-${randomUUID().slice(0, 8)}`,
+      database,
+      schema,
+      sql,
+      allowUnsafe: true
+    })
+  }
+
+  /** G005-G010: Object lifecycle management (Drop, Refresh Materialized View, Enable/Disable Event, Alter Sequence) */
+  async manageObject(
+    connectionId: string,
+    database: string,
+    action: 'drop' | 'refresh_mview' | 'enable_event' | 'disable_event' | 'alter_sequence',
+    objType: DbObjectType,
+    objName: string,
+    options?: { schema?: string; restartValue?: number }
+  ): Promise<{ sql: string; message: string }> {
+    const driver = await this.connections.ensureConnected(connectionId)
+    const family = getEngineSpec(driver.type).protocolFamily
+    const qTarget =
+      family === 'postgres'
+        ? `${quoteIdent(options?.schema || 'public', 'postgres')}.${quoteIdent(objName, 'postgres')}`
+        : `${quoteIdent(database, driver.type)}.${quoteIdent(objName, driver.type)}`
+
+    let sql = ''
+    if (action === 'refresh_mview') {
+      sql = `REFRESH MATERIALIZED VIEW ${qTarget};`
+    } else if (action === 'enable_event' || action === 'disable_event') {
+      sql = `ALTER EVENT ${qTarget} ${action === 'enable_event' ? 'ENABLE' : 'DISABLE'};`
+    } else if (action === 'alter_sequence') {
+      sql = `ALTER SEQUENCE ${qTarget} RESTART WITH ${options?.restartValue ?? 1};`
+    } else {
+      const kw =
+        objType === 'materialized_view'
+          ? 'MATERIALIZED VIEW'
+          : objType === 'function'
+            ? 'FUNCTION'
+            : objType === 'procedure'
+              ? 'PROCEDURE'
+              : objType === 'trigger'
+                ? 'TRIGGER'
+                : objType === 'event'
+                  ? 'EVENT'
+                  : objType === 'sequence'
+                    ? 'SEQUENCE'
+                    : objType === 'view'
+                      ? 'VIEW'
+                      : 'TABLE'
+      sql = `DROP ${kw} IF EXISTS ${qTarget};`
+    }
+
+    await driver.executeQuery({ queryId: `obj-${randomUUID().slice(0, 8)}`, database, schema: options?.schema, sql, allowUnsafe: true })
+    return { sql, message: `Executed: ${sql}` }
+  }
+
+  /** G021-G023: Create/Drop Database & PostgreSQL Schema management */
+  async manageDatabase(
+    connectionId: string,
+    action: 'create_db' | 'drop_db' | 'create_schema' | 'drop_schema',
+    name: string,
+    options?: { database?: string; charset?: string; collation?: string; owner?: string }
+  ): Promise<{ sql: string; message: string }> {
+    const driver = await this.connections.ensureConnected(connectionId)
+    const family = getEngineSpec(driver.type).protocolFamily
+    const qName = quoteIdent(name, driver.type)
+    let sql = ''
+    if (action === 'create_db') {
+      if (family === 'mysql') {
+        const cs = options?.charset ? ` CHARACTER SET ${options.charset}` : ' CHARACTER SET utf8mb4'
+        const col = options?.collation ? ` COLLATE ${options.collation}` : ''
+        sql = `CREATE DATABASE ${qName}${cs}${col};`
+      } else {
+        const owner = options?.owner ? ` OWNER ${quoteIdent(options.owner, 'postgres')}` : ''
+        sql = `CREATE DATABASE ${qName}${owner};`
+      }
+    } else if (action === 'drop_db') {
+      sql = `DROP DATABASE ${qName};`
+    } else if (action === 'create_schema') {
+      sql = `CREATE SCHEMA IF NOT EXISTS ${qName};`
+    } else {
+      sql = `DROP SCHEMA IF EXISTS ${qName} CASCADE;`
+    }
+    await driver.executeQuery({ queryId: `dbm-${randomUUID().slice(0, 8)}`, database: options?.database, sql, allowUnsafe: true })
+    return { sql, message: `Executed: ${sql}` }
+  }
+
+  /** G031-G040: List Database Users/Roles & Execute DCL (GRANT/REVOKE/CREATE USER/LOCK) */
+  async listUsers(
+    connectionId: string
+  ): Promise<{ name: string; host?: string; isSuperuser?: boolean; locked?: boolean; plugin?: string; grants?: string[] }[]> {
+    const driver = await this.connections.ensureConnected(connectionId)
+    const family = getEngineSpec(driver.type).protocolFamily
+    const qid = (): string => `usr-${randomUUID().slice(0, 8)}`
+    if (family === 'mysql') {
+      const res = await driver.executeQuery({
+        queryId: qid(),
+        sql: `SELECT User AS name, Host AS host, plugin, account_locked FROM mysql.user ORDER BY User, Host`
+      })
+      return res.rows.map((r) => ({
+        name: String(r.name ?? ''),
+        host: String(r.host ?? '%'),
+        plugin: r.plugin ? String(r.plugin) : undefined,
+        locked: String(r.account_locked ?? 'N').toUpperCase() === 'Y'
+      }))
+    }
+    if (family === 'postgres') {
+      const res = await driver.executeQuery({
+        queryId: qid(),
+        sql: `SELECT rolname AS name, rolsuper AS is_super, NOT rolcanlogin AS locked FROM pg_roles ORDER BY rolname`
+      })
+      return res.rows.map((r) => ({
+        name: String(r.name ?? ''),
+        isSuperuser: Boolean(r.is_super),
+        locked: Boolean(r.locked)
+      }))
+    }
+    return []
+  }
+
+  async executeDcl(connectionId: string, sql: string): Promise<{ sql: string; message: string }> {
+    const driver = await this.connections.ensureConnected(connectionId)
+    await driver.executeQuery({ queryId: `dcl-${randomUUID().slice(0, 8)}`, sql, allowUnsafe: true })
+    return { sql, message: 'DCL statement executed successfully.' }
   }
 }

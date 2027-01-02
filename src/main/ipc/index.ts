@@ -1340,4 +1340,20 @@ export function registerIpcHandlers(ctx: AppContext): void {
   ipcMain.handle(IPC_CHANNELS.V6_ECOSYSTEM_BUILD, (_e, kind, options) =>
     ctx.v6Enterprise.buildEcosystemArtifact(kind, options)
   )
+
+  // ---- Core Objects, DB/Schema & DCL Management (G001-G040) ----
+  ipcMain.handle(IPC_CHANNELS.OBJ_GET_DEFINITION, (_e, connectionId, database, objType, objName, schema) =>
+    ctx.metaTools.getObjectDefinition(connectionId, database, objType, objName, schema)
+  )
+  ipcMain.handle(IPC_CHANNELS.OBJ_RUN_ROUTINE, (_e, connectionId, database, objType, objName, args, schema) =>
+    ctx.metaTools.executeRoutine(connectionId, database, objType, objName, args, schema)
+  )
+  ipcMain.handle(IPC_CHANNELS.OBJ_MANAGE_ACTION, (_e, connectionId, database, action, objType, objName, options) =>
+    ctx.metaTools.manageObject(connectionId, database, action, objType, objName, options)
+  )
+  ipcMain.handle(IPC_CHANNELS.DB_MANAGE_ACTION, (_e, connectionId, action, name, options) =>
+    ctx.metaTools.manageDatabase(connectionId, action, name, options)
+  )
+  ipcMain.handle(IPC_CHANNELS.DCL_LIST_USERS, (_e, connectionId) => ctx.metaTools.listUsers(connectionId))
+  ipcMain.handle(IPC_CHANNELS.DCL_EXECUTE, (_e, connectionId, sql) => ctx.metaTools.executeDcl(connectionId, sql))
 }
