@@ -462,6 +462,33 @@ const api: DataHarborApi = {
       ipcRenderer.invoke(IPC_CHANNELS.V5_CREATE_DB_BRANCH, connectionId, branchName),
     listDbBranches: (connectionId) => ipcRenderer.invoke(IPC_CHANNELS.V5_LIST_DB_BRANCHES, connectionId)
   },
+  v6: {
+    xinchuangTranspile: (sql, src, tgt) => ipcRenderer.invoke(IPC_CHANNELS.V6_XINCHUANG_TRANSPILE, sql, src, tgt),
+    xinchuangScan: (sql, src, tgt) => ipcRenderer.invoke(IPC_CHANNELS.V6_XINCHUANG_SCAN, sql, src, tgt),
+    xinchuangSmCrypto: (alg, action, text, key) => ipcRenderer.invoke(IPC_CHANNELS.V6_XINCHUANG_SM_CRYPTO, alg, action, text, key),
+    agentExplore: (q, sql, hint, maxTurns) => ipcRenderer.invoke(IPC_CHANNELS.V6_AGENT_EXPLORE, q, sql, hint, maxTurns),
+    agentAttribution: (baseRows, curRows, dims, metric) => ipcRenderer.invoke(IPC_CHANNELS.V6_AGENT_ATTRIBUTION, baseRows, curRows, dims, metric),
+    agentReport: (title, fmt, summary, metrics, snippets) => ipcRenderer.invoke(IPC_CHANNELS.V6_AGENT_REPORT, title, fmt, summary, metrics, snippets),
+    chaosRun: (scenario, params) => ipcRenderer.invoke(IPC_CHANNELS.V6_CHAOS_RUN, scenario, params),
+    chaosPostmortem: (title, sev, timeline, slowSqls) => ipcRenderer.invoke(IPC_CHANNELS.V6_CHAOS_POSTMORTEM, title, sev, timeline, slowSqls),
+    lowcodeSpec: (tbl, cols) => ipcRenderer.invoke(IPC_CHANNELS.V6_LOWCODE_SPEC, tbl, cols),
+    lowcodeActionSql: (tbl, pk, action, ids, payload) => ipcRenderer.invoke(IPC_CHANNELS.V6_LOWCODE_ACTION_SQL, tbl, pk, action, ids, payload),
+    lineageParse: (sqlScripts) => ipcRenderer.invoke(IPC_CHANNELS.V6_LINEAGE_PARSE, sqlScripts),
+    contractValidate: (yaml, cols) => ipcRenderer.invoke(IPC_CHANNELS.V6_CONTRACT_VALIDATE, yaml, cols),
+    synthGenerate: (template, rowCount, salt) => ipcRenderer.invoke(IPC_CHANNELS.V6_SYNTH_GENERATE, template, rowCount, salt),
+    synthKsEval: (src, synth) => ipcRenderer.invoke(IPC_CHANNELS.V6_SYNTH_KS_EVAL, src, synth),
+    proxyStart: (listenPort, targetHost, targetPort, protocol) => ipcRenderer.invoke(IPC_CHANNELS.V6_PROXY_START, listenPort, targetHost, targetPort, protocol),
+    proxyStop: () => ipcRenderer.invoke(IPC_CHANNELS.V6_PROXY_STOP),
+    proxyStatus: () => ipcRenderer.invoke(IPC_CHANNELS.V6_PROXY_STATUS),
+    proxyAnalyze: (packets, speed) => ipcRenderer.invoke(IPC_CHANNELS.V6_PROXY_ANALYZE, packets, speed),
+    offlineMerge: (pk, baseRows, localRows, remoteRows) => ipcRenderer.invoke(IPC_CHANNELS.V6_OFFLINE_MERGE, pk, baseRows, localRows, remoteRows),
+    crdtSim: (crdtType, a, b) => ipcRenderer.invoke(IPC_CHANNELS.V6_CRDT_SIM, crdtType, a, b),
+    gisTransform: (points, fromCrs, toCrs) => ipcRenderer.invoke(IPC_CHANNELS.V6_GIS_TRANSFORM, points, fromCrs, toCrs),
+    gisGeofenceSql: (dialect, tbl, col, fenceType, pts, radius) => ipcRenderer.invoke(IPC_CHANNELS.V6_GIS_GEOFENCE_SQL, dialect, tbl, col, fenceType, pts, radius),
+    gisTrajectory: (points) => ipcRenderer.invoke(IPC_CHANNELS.V6_GIS_TRAJECTORY, points),
+    workflowRun: (nodes, edges) => ipcRenderer.invoke(IPC_CHANNELS.V6_WORKFLOW_RUN, nodes, edges),
+    ecosystemBuild: (kind, options) => ipcRenderer.invoke(IPC_CHANNELS.V6_ECOSYSTEM_BUILD, kind, options)
+  },
   onConnectionStatus: (callback: (status: ConnectionStatusInfo) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, status: ConnectionStatusInfo): void => {
       callback(status)

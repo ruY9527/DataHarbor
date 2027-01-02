@@ -63,6 +63,7 @@ import type { DataHarborMcpServer } from '../core/mcp-server'
 import type { ProToolsService } from '../core/pro-tools-service'
 import type { V4LabService } from '../core/v4-lab-service'
 import type { V5FrontierService } from '../core/v5-frontier-service'
+import type { V6EnterpriseService, XinchuangDialect } from '../core/v6-enterprise-service'
 import {
   buildOfflineHtmlSnapshot,
   buildRedisNamespaceTree,
@@ -104,6 +105,7 @@ export interface AppContext {
   proTools: ProToolsService
   v4Lab: V4LabService
   v5Frontier: V5FrontierService
+  v6Enterprise: V6EnterpriseService
   portableMode: boolean
   getWindow: () => BrowserWindow | null
 }
@@ -1264,5 +1266,78 @@ export function registerIpcHandlers(ctx: AppContext): void {
   )
   ipcMain.handle(IPC_CHANNELS.V5_LIST_DB_BRANCHES, (_e, connectionId: string) =>
     ctx.v5Frontier.listDbBranches(connectionId)
+  )
+
+  // ---- v6 Enterprise Platform (V601-V700) ----
+  ipcMain.handle(IPC_CHANNELS.V6_XINCHUANG_TRANSPILE, (_e, sql: string, src: XinchuangDialect, tgt: XinchuangDialect) =>
+    ctx.v6Enterprise.transpileXinchuangDdl(sql, src, tgt)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_XINCHUANG_SCAN, (_e, sql: string, src: XinchuangDialect, tgt: XinchuangDialect) =>
+    ctx.v6Enterprise.scanXinchuangCompatibility(sql, src, tgt)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_XINCHUANG_SM_CRYPTO, (_e, alg, action, text, key) =>
+    ctx.v6Enterprise.smCryptoTransform(alg, action, text, key)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_AGENT_EXPLORE, (_e, q, sql, hint, maxTurns) =>
+    ctx.v6Enterprise.runReflectiveSqlAgent(q, sql, hint, maxTurns)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_AGENT_ATTRIBUTION, (_e, baseRows, curRows, dims, metric) =>
+    ctx.v6Enterprise.computeAttributionTree(baseRows, curRows, dims, metric)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_AGENT_REPORT, (_e, title, fmt, summary, metrics, snippets) =>
+    ctx.v6Enterprise.generateBusinessReport(title, fmt, summary, metrics, snippets)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_CHAOS_RUN, (_e, scenario, params) =>
+    ctx.v6Enterprise.runChaosScenario(scenario, params)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_CHAOS_POSTMORTEM, (_e, title, sev, timeline, slowSqls) =>
+    ctx.v6Enterprise.generatePostmortem(title, sev, timeline, slowSqls)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_LOWCODE_SPEC, (_e, tbl, cols) =>
+    ctx.v6Enterprise.buildLowCodeAdminSpec(tbl, cols)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_LOWCODE_ACTION_SQL, (_e, tbl, pk, action, ids, payload) =>
+    ctx.v6Enterprise.buildLowCodeActionSql(tbl, pk, action, ids, payload)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_LINEAGE_PARSE, (_e, sqlScripts: string) =>
+    ctx.v6Enterprise.parseColumnLineage(sqlScripts)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_CONTRACT_VALIDATE, (_e, yaml, cols) =>
+    ctx.v6Enterprise.validateDataContract(yaml, cols)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_SYNTH_GENERATE, (_e, template, rowCount, salt) =>
+    ctx.v6Enterprise.generateSyntheticDataset(template, rowCount, salt)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_SYNTH_KS_EVAL, (_e, src, synth) =>
+    ctx.v6Enterprise.evaluateKsFidelity(src, synth)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_PROXY_START, (_e, listenPort, targetHost, targetPort, protocol) =>
+    ctx.v6Enterprise.startSqlProxy(listenPort, targetHost, targetPort, protocol)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_PROXY_STOP, () => ctx.v6Enterprise.stopSqlProxy())
+  ipcMain.handle(IPC_CHANNELS.V6_PROXY_STATUS, () => ctx.v6Enterprise.getSqlProxyStatus())
+  ipcMain.handle(IPC_CHANNELS.V6_PROXY_ANALYZE, (_e, packets, speed) =>
+    ctx.v6Enterprise.analyzeCapturedTraffic(packets, speed)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_OFFLINE_MERGE, (_e, pk, baseRows, localRows, remoteRows) =>
+    ctx.v6Enterprise.threeWayMergeRows(pk, baseRows, localRows, remoteRows)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_CRDT_SIM, (_e, crdtType, a, b) =>
+    ctx.v6Enterprise.simulateCrdtMerge(crdtType, a, b)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_GIS_TRANSFORM, (_e, points, fromCrs, toCrs) =>
+    ctx.v6Enterprise.transformCoordinates(points, fromCrs, toCrs)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_GIS_GEOFENCE_SQL, (_e, dialect, tbl, col, fenceType, pts, radius) =>
+    ctx.v6Enterprise.buildGeofenceSql(dialect, tbl, col, fenceType, pts, radius)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_GIS_TRAJECTORY, (_e, points) =>
+    ctx.v6Enterprise.analyzeTrajectory(points)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_WORKFLOW_RUN, (_e, nodes, edges) =>
+    ctx.v6Enterprise.runWorkflowDag(nodes, edges)
+  )
+  ipcMain.handle(IPC_CHANNELS.V6_ECOSYSTEM_BUILD, (_e, kind, options) =>
+    ctx.v6Enterprise.buildEcosystemArtifact(kind, options)
   )
 }

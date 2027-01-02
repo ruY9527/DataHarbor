@@ -41,6 +41,7 @@ import { QueryBuilderTab } from './components/tools/QueryBuilderTab'
 import { LabSuiteTab } from './components/tools/LabSuiteTab'
 import { FrontierHubTab } from './components/tools/FrontierHubTab'
 import { FeatureHubModal } from './components/tools/FeatureHubModal'
+import { V6EnterpriseModal } from './components/tools/V6EnterpriseModal'
 import { GlobalModals } from './components/tools/Modals'
 import { cn } from './lib/utils'
 
@@ -596,6 +597,7 @@ export const App: React.FC = () => {
       <ConnectionModal />
       <GlobalModals />
       <FeatureHubModal />
+      <V6EnterpriseModal />
       <DangerConfirmModal />
       <ParamPromptModal />
 

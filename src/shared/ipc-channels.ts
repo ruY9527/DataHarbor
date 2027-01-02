@@ -268,7 +268,34 @@ export const IPC_CHANNELS = {
   V5_WATERMARK_ROWS: 'v5:watermarkRows',
   V5_HOMOMORPHIC_SUM: 'v5:homomorphicSum',
   V5_CREATE_DB_BRANCH: 'v5:createDbBranch',
-  V5_LIST_DB_BRANCHES: 'v5:listDbBranches'
+  V5_LIST_DB_BRANCHES: 'v5:listDbBranches',
+
+  // v6 Enterprise Platform (V601-V700)
+  V6_XINCHUANG_TRANSPILE: 'v6:xinchuangTranspile',
+  V6_XINCHUANG_SCAN: 'v6:xinchuangScan',
+  V6_XINCHUANG_SM_CRYPTO: 'v6:xinchuangSmCrypto',
+  V6_AGENT_EXPLORE: 'v6:agentExplore',
+  V6_AGENT_ATTRIBUTION: 'v6:agentAttribution',
+  V6_AGENT_REPORT: 'v6:agentReport',
+  V6_CHAOS_RUN: 'v6:chaosRun',
+  V6_CHAOS_POSTMORTEM: 'v6:chaosPostmortem',
+  V6_LOWCODE_SPEC: 'v6:lowcodeSpec',
+  V6_LOWCODE_ACTION_SQL: 'v6:lowcodeActionSql',
+  V6_LINEAGE_PARSE: 'v6:lineageParse',
+  V6_CONTRACT_VALIDATE: 'v6:contractValidate',
+  V6_SYNTH_GENERATE: 'v6:synthGenerate',
+  V6_SYNTH_KS_EVAL: 'v6:synthKsEval',
+  V6_PROXY_START: 'v6:proxyStart',
+  V6_PROXY_STOP: 'v6:proxyStop',
+  V6_PROXY_STATUS: 'v6:proxyStatus',
+  V6_PROXY_ANALYZE: 'v6:proxyAnalyze',
+  V6_OFFLINE_MERGE: 'v6:offlineMerge',
+  V6_CRDT_SIM: 'v6:crdtSim',
+  V6_GIS_TRANSFORM: 'v6:gisTransform',
+  V6_GIS_GEOFENCE_SQL: 'v6:gisGeofenceSql',
+  V6_GIS_TRAJECTORY: 'v6:gisTrajectory',
+  V6_WORKFLOW_RUN: 'v6:workflowRun',
+  V6_ECOSYSTEM_BUILD: 'v6:ecosystemBuild'
 } as const
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]

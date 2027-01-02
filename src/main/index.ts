@@ -25,6 +25,7 @@ import { TempWriteWindowManager } from './core/v3-enhancements'
 import { ProToolsService } from './core/pro-tools-service'
 import { V4LabService } from './core/v4-lab-service'
 import { V5FrontierService } from './core/v5-frontier-service'
+import { V6EnterpriseService } from './core/v6-enterprise-service'
 import { registerIpcHandlers } from './ipc'
 
 let mainWindow: BrowserWindow | null = null
@@ -132,6 +133,7 @@ app.whenReady().then(() => {
   const proTools = new ProToolsService(connections, store)
   const v4Lab = new V4LabService(connections)
   const v5Frontier = new V5FrontierService(connections)
+  const v6Enterprise = new V6EnterpriseService()
 
   registerIpcHandlers({
     store,
@@ -154,6 +156,7 @@ app.whenReady().then(() => {
     proTools,
     v4Lab,
     v5Frontier,
+    v6Enterprise,
     portableMode,
     getWindow: () => mainWindow
   })

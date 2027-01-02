@@ -321,6 +321,16 @@ export const TopBar: React.FC = () => {
                     <div className="text-[10px] dh-subtle">Vector, CDC, Lakehouse, Graph, FinOps</div>
                   </div>
                 </button>
+                <button
+                  onClick={() => runTool(() => setModal('v6Enterprise'))}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-slate-500/10 text-left cursor-pointer"
+                >
+                  <Boxes className="w-3.5 h-3.5 text-emerald-400" />
+                  <div>
+                    <div className="font-medium text-emerald-400">v6 Enterprise Studio (V601–V700)</div>
+                    <div className="text-[10px] dh-subtle">Xinchuang, Agent, Chaos, GIS, Proxy, CRDT</div>
+                  </div>
+                </button>
               </div>
             </div>
           )}

@@ -43,6 +43,7 @@ export type ModalType =
   | 'ai'
   | 'export'
   | 'featureHub'
+  | 'v6Enterprise'
   | 'shortcuts'
 
 export interface AiPrefillContext {
